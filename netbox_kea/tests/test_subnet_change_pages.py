@@ -317,15 +317,23 @@ class TestEditPageHintsComeFromTheDisplayConfiguration(_PageClient):
 
 
 class TestChangePageOpenRotatesNothing(_PageClient):
+    def _generations(self) -> tuple[str, str]:
+        return display_cache._generation(self.server, 4, "configuration"), display_cache._generation(
+            self.server, 4, "records"
+        )
+
     def test_the_cached_display_entries_of_the_family_stay(self):
         responses = _kea()
         with stub_kea(responses):
             subnet_catalogue.display(self.server, 4)
             server_configuration.display(self.server, 4)
+        before = self._generations()
         for page in _PAGES:
             with self.subTest(page.name):
                 response, _ = self._get(page, responses)
                 self.assertEqual(response.status_code, 200)
+                # A page that refills a rotated entry from the same answers sends no command later.
+                self.assertEqual(self._generations(), before)
         with stub_kea(responses) as kea:
             subnet_catalogue.display(self.server, 4)
             server_configuration.display(self.server, 4)
