@@ -3,14 +3,18 @@
 """The Reservation pages serve each page from the display cache, show its read age and offer a Refresh (ADR 0009)."""
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import patch
 
 import requests
 from bs4 import BeautifulSoup
 from django.core.cache import cache
 from django.urls import reverse
+from django.utils import timezone
 
 from netbox_kea import display_cache
 from netbox_kea.models import DisplayCacheConfig
@@ -52,7 +56,15 @@ def _section(response, control) -> Any:
     return section
 
 
-def _age_entries(seconds: int) -> None:
+@contextmanager
+def _stopped_clock() -> Iterator[None]:
+    """Stop the read clock and the render clock, so a read age is only the time that _age_entries moves."""
+    instant = datetime.now(tz=UTC)
+    with patch("netbox_kea.kea._now", new=lambda: instant), patch.object(timezone, "now", new=lambda: instant):
+        yield
+
+
+def _age_entries(seconds: float) -> None:
     """Move the read time of every cached Reservation page *seconds* into the past."""
     redis_cache: Any = cache  # django-redis adds keys(); the stubs know BaseCache only.
     keys = [key for key in redis_cache.keys(f"{display_cache.KEY_PREFIX}entry:*") if ":reservations:" in key]
@@ -195,10 +207,12 @@ class ServerReservationPageCacheTest(_ViewTestBase):
         self.assertNotIn("refresh", row["edit_url"].lower())
 
     def test_the_page_shows_the_read_age_of_the_cached_entry(self):
-        self._render(_res_page([_OLD]))
-        _age_entries(42)
+        with _stopped_clock():
+            self._render(_res_page([_OLD]))
+            # A fraction of a second shows that the age is rounded down.
+            _age_entries(42.75)
 
-        response, reads = self._render(_res_page([_OLD]))
+            response, reads = self._render(_res_page([_OLD]))
 
         self.assertEqual(reads, 0)
         self.assertContains(response, "Read 42 s ago")
@@ -379,19 +393,27 @@ class CombinedReservationPageCacheTest(_ViewTestBase):
         self.assertEqual(reads, 0)
         self.assertContains(response, "198.18.0.21")
 
-    def test_the_page_shows_the_oldest_read_age_of_the_servers_in_scope(self):
-        self._render(_res_page([_OLD]))
-        _age_entries(7)
-        # Only the other Server is read again, so its entry is younger than the entry of this Server.
-        display_cache.rotate_after_write(self.other, 4, configuration=False)
-        self._render(_res_page([_OLD]))
-        _age_entries(35)
+    def _assert_the_oldest_read_age_shows(self, younger):
+        with _stopped_clock():
+            self._render(_res_page([_OLD]))
+            _age_entries(7)
+            # Only *younger* is read again, so its entry is younger than the entry of the other Server.
+            display_cache.rotate_after_write(younger, 4, configuration=False)
+            _, reads = self._render(_res_page([_OLD]))
+            _age_entries(35)
 
-        response, reads = self._render(_res_page([_OLD]))
+            response, final_reads = self._render(_res_page([_OLD]))
 
-        self.assertEqual(reads, 0)
+        self.assertEqual(reads, 1)
+        self.assertEqual(final_reads, 0)
         self.assertContains(response, "Read 42 s ago")
         self.assertEqual(response.content.decode().count("Read "), 1)
+
+    def test_the_page_shows_the_oldest_read_age_of_the_servers_in_scope(self):
+        self._assert_the_oldest_read_age_shows(younger=self.other)
+
+    def test_the_oldest_read_age_does_not_depend_on_the_server_order(self):
+        self._assert_the_oldest_read_age_shows(younger=self.server)
 
     def test_one_refresh_rereads_every_server_in_scope(self):
         page, _ = self._render(_res_page([_OLD]))
