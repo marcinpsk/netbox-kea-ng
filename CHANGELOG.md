@@ -13,6 +13,98 @@ forked, and predate its conventional-commit history.
 
 <!-- version list -->
 
+## v3.15.1 (2026-12-06)
+
+### Bug Fixes
+
+- Keep the Shared Network choice of a form shown without the list
+  ([`5b18564`](https://github.com/marcinpsk/netbox-kea-ng/commit/5b18564dc0c33578103eb5a482aff74c7a48a7d0))
+
+- Open a Subnet change page only when its write can run
+  ([`c696bfa`](https://github.com/marcinpsk/netbox-kea-ng/commit/c696bfaa168555ec2cc92f232ee529751197527d))
+
+- Read the Catalogue again for the Pool add Reservation warning
+  ([`6a9c749`](https://github.com/marcinpsk/netbox-kea-ng/commit/6a9c749829c3fd5e2b1a37641da6aed5e93462e8))
+
+- Read the Pool add warning Catalogue without the display cache
+  ([`aa7ef1e`](https://github.com/marcinpsk/netbox-kea-ng/commit/aa7ef1e9f96854af91f61d847d13d872eba3b61a))
+
+- Refuse a Subnet edit page without the Shared Network list
+  ([`7faabfa`](https://github.com/marcinpsk/netbox-kea-ng/commit/7faabfa8816c5e2bb4dabfac198a614a1d681b80))
+
+- Run the candidate checks of set_subnet_options in its prepare read
+  ([`ccff4b6`](https://github.com/marcinpsk/netbox-kea-ng/commit/ccff4b6b58fe1f9365113dfa6782aa4ffe0aebe1))
+
+### Chores
+
+- **deps**: Bump astral-sh/setup-uv
+  ([`f0182a6`](https://github.com/marcinpsk/netbox-kea-ng/commit/f0182a6e964c230661363d45de0f913ce636a33d))
+
+- **deps**: Bump astral-sh/setup-uv
+  ([`467ea70`](https://github.com/marcinpsk/netbox-kea-ng/commit/467ea701dd586dbaf3f76d67b027f5d0c53f79e7))
+
+- **deps**: Bump netboxlabs-netbox-branching in /.github
+  ([`0cea97f`](https://github.com/marcinpsk/netbox-kea-ng/commit/0cea97f7d9fb0b926822cd27e7e381aa7f5a1fff))
+
+- **deps**: Bump pyyaml from 6.0.3 to 6.0.4
+  ([`e07cbfd`](https://github.com/marcinpsk/netbox-kea-ng/commit/e07cbfde208f5118be2bad21edf803c543146834))
+
+- **deps**: Bump the github-actions group with 2 updates
+  ([`84637b9`](https://github.com/marcinpsk/netbox-kea-ng/commit/84637b92b18804dfbf07a71babca2785b51e165c))
+
+- **deps-dev**: Bump cryptography from 50.0.2 to 51.0.0
+  ([`5b60873`](https://github.com/marcinpsk/netbox-kea-ng/commit/5b6087396e20ba3e60c627e85e95f00891343dd6))
+
+- **deps-dev**: Bump imageio-ffmpeg from 0.8.1 to 0.8.2
+  ([`41dc32d`](https://github.com/marcinpsk/netbox-kea-ng/commit/41dc32d234473d3e24221c51d6f793f0cdf73052))
+
+- **deps-dev**: Bump playwright from 1.65.0 to 1.65.2
+  ([`e5a8b9d`](https://github.com/marcinpsk/netbox-kea-ng/commit/e5a8b9d4283dbaa57db68c21878dbd4eb8337d0b))
+
+- **deps-dev**: Bump ruff from 0.17.3 to 0.17.5
+  ([`18dd307`](https://github.com/marcinpsk/netbox-kea-ng/commit/18dd3073970e12748c65459ee4da6be8e5fde03b))
+
+- **deps-dev**: Bump ruff from 0.17.5 to 0.17.6
+  ([`9cfb0fa`](https://github.com/marcinpsk/netbox-kea-ng/commit/9cfb0fa29495bc3ea88f517e4e209cef28f593bc))
+
+- **deps-dev**: Bump types-pyyaml
+  ([`2b92aa3`](https://github.com/marcinpsk/netbox-kea-ng/commit/2b92aa3cf5352d0a5060b915da756d70a1fd5cc4))
+
+- **deps-dev**: Bump types-pyyaml
+  ([`fb95001`](https://github.com/marcinpsk/netbox-kea-ng/commit/fb95001f19e9d1b9b4d6e793a86fdb78f972598a))
+
+- **deps-dev**: Bump zensical from 0.1.1 to 0.1.2
+  ([`330463d`](https://github.com/marcinpsk/netbox-kea-ng/commit/330463d8ff9ed655b44f9f7d8b7bd70974ebd649))
+
+- **deps-dev**: Bump zensical from 0.1.2 to 0.1.3
+  ([`66af231`](https://github.com/marcinpsk/netbox-kea-ng/commit/66af2313dc8cc5ac7bdb21042dcede50ea473b17))
+
+### Documentation
+
+- Amend ADR 0005 with the prepare read of a Subnet change page
+  ([`5d6f17f`](https://github.com/marcinpsk/netbox-kea-ng/commit/5d6f17f8c5f16c4e02b6fbd35092b6347ac7ec10))
+
+### Testing
+
+- Catch age rounding and the Server order in the read age tests
+  ([`55d924f`](https://github.com/marcinpsk/netbox-kea-ng/commit/55d924f6b186ac0acea1aa5e865c16d069636606))
+
+- Check that a change page open keeps the display cache generations
+  ([`36a0e75`](https://github.com/marcinpsk/netbox-kea-ng/commit/36a0e75c9a5ed2f0fe33ff8dd111787879fc4f7f))
+
+- Prove that a change page reads Kea live and leaves the display cache
+  ([`31e9bf8`](https://github.com/marcinpsk/netbox-kea-ng/commit/31e9bf8ee6d20f6897b85166e110e21d6dd786f8))
+
+- Stop the clocks in the Reservation read age tests
+  ([`0fb357a`](https://github.com/marcinpsk/netbox-kea-ng/commit/0fb357a0f9fbc3db595114c1dc8e235c8434c9c5))
+
+- Type the option-data fixture of the parity table
+  ([`77e51e9`](https://github.com/marcinpsk/netbox-kea-ng/commit/77e51e99dbc606c03a533ca91a28a961daa60f0b))
+
+- Type the selector helper and the failing cache of the change page tests
+  ([`849dcd2`](https://github.com/marcinpsk/netbox-kea-ng/commit/849dcd212abe5eb20ffd591283a9af5e6716cfc4))
+
+
 ## v3.15.0 (2026-11-18)
 
 ### Bug Fixes
