@@ -63,7 +63,7 @@ jobs:
           uv run pytest tests/docs_media -p no:django --tracing=retain-on-failure -v \
             --docs-media-dir docs/guide/assets
 
-      # The build does not fail on a missing image or video, so the check reads the pages that it wrote.
+      # The build checks only Markdown images, not videos or HTML elements, so the check reads the pages that it wrote.
       - name: Build the documentation site
         run: uv run --group docs zensical build --strict
 

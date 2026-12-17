@@ -336,6 +336,10 @@ jobs:
       - name: REUSE compliance
         run: uv run reuse lint
 
+      # zensical fails on a missing Markdown image, and this job captures no media; docs-build.yml checks the captures.
+      - name: Placeholder media
+        run: uv run python scripts/docs_media_placeholders.py docs/guide
+
       # --strict fails the build on a broken link between the site pages.
       - name: Documentation site
         run: uv run --group docs zensical build --strict
