@@ -33,6 +33,7 @@ uv run ruff check .                        # lint
 uv run ruff format --check .               # check formatting
 uv run ruff format .                       # auto-format
 uv run reuse lint                          # SPDX/REUSE compliance
+uv run python scripts/docs_media_placeholders.py docs/guide  # empty files for media that is not captured
 uv run --group docs zensical build --strict  # documentation site: mkdocs.yml, pages in docs/guide/
 uv run --system-certs pre-commit install --install-hooks  # install configured hook types
 ./scripts/opengrep-scan.sh                 # custom opengrep ruleset gate (pre-commit only)
@@ -122,10 +123,12 @@ harness and loads one demo data set. `test_screenshots.py` writes each view as `
 `<name>-dark.png`. `test_recordings.py` records each workflow in the light color mode as `recordings/<name>.mp4`
 (H.264) with the poster `<name>.png`, and the Sync clip also as the README GIF. `tests/docs_media/recording.py` draws
 the pointer, paces the steps and encodes with the ffmpeg of `imageio-ffmpeg` (dev group). Each recording changes one
-lease of subnet 2, which no screenshot shows, and its fixture removes the change. `zensical build --strict` does not
-check media, so `scripts/check_docs_media.py` reads the `<img src>`, `<video src>`, `<video poster>` and `<source src>`
+lease of subnet 2, which no screenshot shows, and its fixture removes the change. `zensical build --strict` checks
+only Markdown images, and the lint job of `ci.yml` gives it empty files from `scripts/docs_media_placeholders.py`.
+So `scripts/check_docs_media.py` reads the `<img src>`, `<video src>`, `<video poster>` and `<source src>`
 of each built page. It fails on a page that shows a file that the site does not hold, on a captured screenshot or
-recording that no page shows, and on a README image under the `site_url` that the site does not hold. Each page builds
+recording that no page shows or that is empty, and on a README image under the `site_url` that the site does not
+hold. Each page builds
 to `<page>/index.html`. Zensical rewrites a `<source src>` like a Markdown link, but not a `<video poster>`, so a page
 names `<source src="assets/recordings/<name>.mp4">` and `poster="../assets/recordings/<name>.png"`.
 `docs/guide/assets/js/autoplay-videos.js` plays each `muted` video while half of it is on the screen, and pauses it

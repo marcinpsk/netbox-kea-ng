@@ -3,11 +3,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check that the built site and the captured screenshots and recordings match.
 
-`zensical build --strict` does not fail on a missing image or video. Run this check on the built site: it
-reads the `<img src>`, `<video src>`, `<video poster>` and `<source src>` of every HTML page, so the
+`zensical build --strict` checks only Markdown images, not videos or HTML elements. Run this check on the
+built site: it reads the `<img src>`, `<video src>`, `<video poster>` and `<source src>` of every HTML page, so the
 renderer has already resolved each Markdown form, code block and comment. It fails when a relative media
 URL of a page, or a page or README media URL under the `site_url` of mkdocs.yml, is not a file inside the
-site, and when a captured screenshot or recording is on no page.
+site, and when a captured screenshot or recording is on no page or is empty (a placeholder of
+scripts/docs_media_placeholders.py).
 
 Not checked: `srcset` candidates.
 Not checked: root-relative URLs (`/...`), which depend on the `site_url` path.
@@ -29,6 +30,8 @@ from markdown_it import MarkdownIt
 MEDIA = Path("assets")
 #: The captured files that a page must show, relative to the media root.
 CAPTURES = ("screenshots/*.png", "recordings/*.mp4")
+#: The directories that the documentation media suite writes, relative to the media root.
+CAPTURE_DIRECTORIES = tuple(sorted({Path(pattern).parent for pattern in CAPTURES}))
 #: The attributes that name a media file, for each element.
 _MEDIA_ATTRIBUTES = {"img": ("src",), "video": ("src", "poster"), "source": ("src",)}
 
@@ -82,7 +85,7 @@ def _readme_problems(site: Path, site_url: str, readme: Path) -> list[str]:
 
 
 def problems(site_dir: Path, media_dir: Path, readme: Path, config: Path) -> list[str]:
-    """Return one message for each media file that the site lacks and each capture that no page shows."""
+    """Return one message for each media file that the site lacks, each capture that no page shows and each empty one."""
     site = site_dir.resolve()
     media = (site_dir / MEDIA).resolve()
     site_url = yaml.safe_load(config.read_text(encoding="utf-8"))["site_url"]
@@ -97,6 +100,12 @@ def problems(site_dir: Path, media_dir: Path, readme: Path, config: Path) -> lis
     found.extend(_readme_problems(site, site_url, readme))
     captured = {file.relative_to(media_dir) for pattern in CAPTURES for file in media_dir.glob(pattern)}
     found.extend(f"unreferenced: {file.as_posix()}" for file in sorted(captured - shown))
+    stored = (file for directory in CAPTURE_DIRECTORIES for file in sorted((media_dir / directory).glob("*")))
+    found.extend(
+        f"empty: {file.relative_to(media_dir).as_posix()}"
+        for file in stored
+        if file.is_file() and not file.stat().st_size
+    )
     return found
 
 

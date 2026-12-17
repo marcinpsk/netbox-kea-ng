@@ -101,6 +101,17 @@ def test_a_captured_screenshot_that_no_page_shows_fails(tmp_path: Path) -> None:
     assert result.stderr == "unreferenced: screenshots/subnets-light.png\n"
 
 
+def test_an_empty_capture_fails(tmp_path: Path) -> None:
+    site, media = _tree(tmp_path, {"leases/index.html": _LEASES}, ("leases-light.png", "leases-dark.png"))
+    # scripts/docs_media_placeholders.py writes an empty file; it is no capture.
+    (media / "screenshots" / "leases-dark.png").write_bytes(b"")
+
+    result = _check(site, media)
+
+    assert result.returncode == 1
+    assert result.stderr == "empty: screenshots/leases-dark.png\n"
+
+
 def test_a_relative_src_resolves_against_its_own_page(tmp_path: Path) -> None:
     # From a nested page, "assets/..." without "../" names a file that the site does not hold.
     page = '<img src="assets/screenshots/leases-light.png">'
@@ -184,6 +195,16 @@ def test_a_page_whose_recording_and_poster_exist_passes(tmp_path: Path) -> None:
 
     assert result.returncode == 0, result.stderr
     assert result.stdout == "Each local media file of the site exists, and each of the 1 captures is on a page.\n"
+
+
+def test_an_empty_poster_fails(tmp_path: Path) -> None:
+    site, media = _tree(tmp_path, {"leases/index.html": _CLIP}, _CLIP_FILES)
+    (media / "recordings" / "clip.png").write_bytes(b"")
+
+    result = _check(site, media)
+
+    assert result.returncode == 1
+    assert result.stderr == "empty: recordings/clip.png\n"
 
 
 def test_a_video_src_that_the_site_lacks_fails(tmp_path: Path) -> None:
