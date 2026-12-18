@@ -41,18 +41,22 @@ def test_each_shown_screenshot_and_recording_gets_an_empty_file(tmp_path: Path) 
                 "  [subnets]: <assets/screenshots/subnets-light.png>\n"
             ),
             "guide/sync.md": "![Sync](../assets/recordings/sync-lease.png)\n",
-            "note.md": "!!! note\n\n    ![Subnets](assets/screenshots/subnets-dark.png)\n",
+            "note.md": (
+                "!!! note\n\n    ![Subnets](assets/screenshots/subnets-dark.png)\n\n"
+                "??? tip\n\n    !!! note\n\n        ![Status](assets/screenshots/server-status-light.png)\n"
+            ),
         },
     )
 
     result = _run(docs)
 
     assert result.returncode == 0, result.stderr
-    assert result.stdout == "Wrote 5 empty placeholder files.\n"
+    assert result.stdout == "Wrote 6 empty placeholder files.\n"
     assert _files(docs) == {
         "assets/recordings/sync-lease.png": b"",
         "assets/screenshots/leases-dark.png": b"",
         "assets/screenshots/leases-light.png": b"",
+        "assets/screenshots/server-status-light.png": b"",
         "assets/screenshots/subnets-dark.png": b"",
         "assets/screenshots/subnets-light.png": b"",
         "guide/sync.md": (docs / "guide" / "sync.md").read_bytes(),
@@ -74,7 +78,7 @@ def test_a_captured_file_keeps_its_content(tmp_path: Path) -> None:
 
 
 def test_an_image_outside_the_captures_stays_missing(tmp_path: Path) -> None:
-    # zensical must still report these: no capture, no image file, and an image in a code block.
+    # zensical must still report these: no capture, no image file, and an image in each kind of code block.
     docs = _docs(
         tmp_path,
         {
@@ -82,7 +86,9 @@ def test_an_image_outside_the_captures_stays_missing(tmp_path: Path) -> None:
                 "![Logo](assets/logo.png)\n"
                 "![Help](assets/screenshots/help.md)\n"
                 "![Remote](https://example.com/assets/screenshots/a.png)\n\n"
-                "```markdown\n![Example](assets/screenshots/example.png)\n```\n"
+                "```markdown\n![Example](assets/screenshots/example.png)\n```\n\n"
+                "    ![Indented](assets/screenshots/indented.png)\n\n"
+                "!!! example\n\n        ![Admonition code](assets/screenshots/admonition-code.png)\n"
             )
         },
     )

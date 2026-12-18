@@ -13,6 +13,7 @@ Limit: a misspelled capture name also gets a placeholder. The build in docs-buil
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -22,15 +23,33 @@ from markdown_it import MarkdownIt
 
 #: The image formats that the documentation media suite writes.
 _IMAGE_SUFFIXES = (".png", ".gif")
+#: The first line of an admonition (`!!!`) or a details block (`???`), with its indent.
+_BLOCK_HEADER = re.compile(r"( *)(?:!!!|\?\?\?\+?) ")
+
+
+def _unindent_blocks(lines: list[str]) -> list[str]:
+    """Move the content of each admonition and details block one indent level left, as Python-Markdown reads it."""
+    unindented, index = [], 0
+    while index < len(lines):
+        header = _BLOCK_HEADER.match(lines[index])
+        unindented.append(lines[index])
+        index += 1
+        if header:
+            content, block = " " * (len(header[1]) + 4), []
+            while index < len(lines) and (not lines[index].strip() or lines[index].startswith(content)):
+                block.append(lines[index].removeprefix("    "))
+                index += 1
+            unindented.extend(_unindent_blocks(block))
+    return unindented
 
 
 def _images(markdown: str) -> list[str]:
-    """Return the destination of each Markdown image; an image in a fenced code block is text."""
-    # An admonition or a list indents its content, which CommonMark reads as an indented code block.
-    flush = "\n".join(line.lstrip() for line in markdown.splitlines())
+    """Return the destination of each Markdown image; an image in a code block is text."""
+    # CommonMark reads the indented content of an admonition as an indented code block.
+    markdown = "\n".join(_unindent_blocks(markdown.splitlines()))
     return [
         str(child.attrGet("src"))
-        for token in MarkdownIt("commonmark").parse(flush)
+        for token in MarkdownIt("commonmark").parse(markdown)
         for child in token.children or ()
         if child.type == "image"
     ]
