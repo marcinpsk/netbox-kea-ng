@@ -23,8 +23,8 @@ from markdown_it import MarkdownIt
 
 #: The image formats that the documentation media suite writes.
 _IMAGE_SUFFIXES = (".png", ".gif")
-#: The first line of an admonition (`!!!`) or a details block (`???`), with its indent.
-_BLOCK_HEADER = re.compile(r"( *)(?:!!!|\?\?\?\+?) ")
+#: The first line of an admonition (`!!!`) or a details block (`???`), with its indent and list marker.
+_BLOCK_HEADER = re.compile(r"( *)((?:[-*+]|\d+\.) +)?(?:!!!|\?\?\?\+?) ")
 
 
 def _unindent_blocks(lines: list[str]) -> list[str]:
@@ -35,7 +35,9 @@ def _unindent_blocks(lines: list[str]) -> list[str]:
         unindented.append(lines[index])
         index += 1
         if header:
-            content, block = " " * (len(header[1]) + 4), []
+            # A blank line ends the header paragraph, which an indented line would continue in CommonMark.
+            unindented.append("")
+            content, block = " " * (len(header[1]) + (8 if header[2] else 4)), []
             while index < len(lines) and (not lines[index].strip() or lines[index].startswith(content)):
                 block.append(lines[index].removeprefix("    "))
                 index += 1
@@ -46,7 +48,7 @@ def _unindent_blocks(lines: list[str]) -> list[str]:
 def _images(markdown: str) -> list[str]:
     """Return the destination of each Markdown image; an image in a code block is text."""
     # CommonMark reads the indented content of an admonition as an indented code block.
-    markdown = "\n".join(_unindent_blocks(markdown.splitlines()))
+    markdown = "\n".join(_unindent_blocks(markdown.expandtabs(4).splitlines()))
     return [
         str(child.attrGet("src"))
         for token in MarkdownIt("commonmark").parse(markdown)

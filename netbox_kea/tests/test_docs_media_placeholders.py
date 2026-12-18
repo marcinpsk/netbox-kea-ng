@@ -43,7 +43,9 @@ def test_each_shown_screenshot_and_recording_gets_an_empty_file(tmp_path: Path) 
             "guide/sync.md": "![Sync](../assets/recordings/sync-lease.png)\n",
             "note.md": (
                 "!!! note\n\n    ![Subnets](assets/screenshots/subnets-dark.png)\n\n"
-                "??? tip\n\n    !!! note\n\n        ![Status](assets/screenshots/server-status-light.png)\n"
+                "??? tip\n\n    !!! note\n\n        ![Status](assets/screenshots/server-status-light.png)\n\n"
+                "- !!! note\n\n        ![Switch](assets/screenshots/server-switch-light.png)\n\n"
+                "!!! note\n\n\t![Edit](assets/screenshots/lease-edit-light.png)\n"
             ),
         },
     )
@@ -51,12 +53,14 @@ def test_each_shown_screenshot_and_recording_gets_an_empty_file(tmp_path: Path) 
     result = _run(docs)
 
     assert result.returncode == 0, result.stderr
-    assert result.stdout == "Wrote 6 empty placeholder files.\n"
+    assert result.stdout == "Wrote 8 empty placeholder files.\n"
     assert _files(docs) == {
         "assets/recordings/sync-lease.png": b"",
+        "assets/screenshots/lease-edit-light.png": b"",
         "assets/screenshots/leases-dark.png": b"",
         "assets/screenshots/leases-light.png": b"",
         "assets/screenshots/server-status-light.png": b"",
+        "assets/screenshots/server-switch-light.png": b"",
         "assets/screenshots/subnets-dark.png": b"",
         "assets/screenshots/subnets-light.png": b"",
         "guide/sync.md": (docs / "guide" / "sync.md").read_bytes(),
@@ -88,7 +92,8 @@ def test_an_image_outside_the_captures_stays_missing(tmp_path: Path) -> None:
                 "![Remote](https://example.com/assets/screenshots/a.png)\n\n"
                 "```markdown\n![Example](assets/screenshots/example.png)\n```\n\n"
                 "    ![Indented](assets/screenshots/indented.png)\n\n"
-                "!!! example\n\n        ![Admonition code](assets/screenshots/admonition-code.png)\n"
+                "!!! example\n\n        ![Admonition code](assets/screenshots/admonition-code.png)\n\n"
+                "!!! example\n        ![Header code](assets/screenshots/header-code.png)\n"
             )
         },
     )
