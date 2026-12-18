@@ -22,7 +22,11 @@ def _docs(root: Path, pages: dict[str, str]) -> Path:
 
 def _run(docs: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, str(SCRIPT), str(docs)], capture_output=True, text=True, timeout=30, check=False
+        [sys.executable, str(SCRIPT), str(docs), "--config", str(REPOSITORY_ROOT / "mkdocs.yml")],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
     )
 
 

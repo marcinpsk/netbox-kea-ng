@@ -48,7 +48,8 @@ class _MediaSources(HTMLParser):
         self.sources.extend(value for name, value in attrs if name in names and value)
 
 
-def _sources(html: str) -> list[str]:
+def media_sources(html: str) -> list[str]:
+    """Return the media URL of each element of *html*."""
     parser = _MediaSources()
     parser.feed(html)
     return parser.sources
@@ -62,7 +63,7 @@ def _site_file(site: Path, site_url: str, source: str) -> Path:
 def _media(site: Path, site_url: str, page: Path) -> list[tuple[str, Path]]:
     """Return each media file of *page* in the site: its URL, and its file, resolved as a browser resolves it."""
     files = []
-    for source in _sources(page.read_text(encoding="utf-8")):
+    for source in media_sources(page.read_text(encoding="utf-8")):
         url = urlsplit(source)
         if source.startswith(site_url):
             files.append((source, _site_file(site, site_url, source)))
@@ -75,7 +76,7 @@ def _readme_problems(site: Path, site_url: str, readme: Path) -> list[str]:
     """Return one message for each README image under the site URL that the site does not hold."""
     html = MarkdownIt("commonmark").render(readme.read_text(encoding="utf-8"))
     found = []
-    for source in _sources(html):
+    for source in media_sources(html):
         if not source.startswith(site_url):
             continue
         image = _site_file(site, site_url, source)
