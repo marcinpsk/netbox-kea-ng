@@ -13,6 +13,53 @@ forked, and predate its conventional-commit history.
 
 <!-- version list -->
 
+## v3.15.2 (2026-12-19)
+
+### Bug Fixes
+
+- Keep code examples out of the docs media placeholders
+  ([`765054d`](https://github.com/marcinpsk/netbox-kea-ng/commit/765054d050011c4e6864601c406d4c22c12257c7))
+
+- Read admonition edge cases in the docs media placeholders as zensical does
+  ([`0330b07`](https://github.com/marcinpsk/netbox-kea-ng/commit/0330b07d44be3dc50334000d84dcf0b3d1789de9))
+
+### Chores
+
+- **deps**: Bump django
+  ([`88b2846`](https://github.com/marcinpsk/netbox-kea-ng/commit/88b284678fda3c843c2829d45539abce60792031))
+
+- **deps**: Bump filelock
+  ([`dbdc722`](https://github.com/marcinpsk/netbox-kea-ng/commit/dbdc722e0cb78fdef719a673c04d47c862b463ff))
+
+- **deps**: Bump the github-actions group with 2 updates
+  ([`3acb43c`](https://github.com/marcinpsk/netbox-kea-ng/commit/3acb43c477b20008dfe1741d1150e5e9a9ba0979))
+
+- **deps-dev**: Bump cryptography from 51.0.0 to 51.0.1
+  ([`582c700`](https://github.com/marcinpsk/netbox-kea-ng/commit/582c7009273f979891dda026dbb95803124df5ff))
+
+- **deps-dev**: Bump playwright from 1.65.2 to 1.65.3
+  ([`fc3888c`](https://github.com/marcinpsk/netbox-kea-ng/commit/fc3888c63c3edf5b12c32f985d31bdaf5d172a68))
+
+- **deps-dev**: Bump tree-sitter from 0.26.1 to 0.27.0
+  ([`686251a`](https://github.com/marcinpsk/netbox-kea-ng/commit/686251ab97854f2b61483998f9db37f4de175507))
+
+- **deps-dev**: Bump types-pyyaml
+  ([`e82c7f0`](https://github.com/marcinpsk/netbox-kea-ng/commit/e82c7f0cf04075d85dc7d6eca7a960727fb8446f))
+
+- **deps-dev**: Bump zensical from 0.1.3 to 0.1.7
+  ([`1bc0867`](https://github.com/marcinpsk/netbox-kea-ng/commit/1bc08672761f09dbfef6759a08acac5134d67b21))
+
+### Continuous Integration
+
+- Give the lint docs build a placeholder for each captured image
+  ([`e25901b`](https://github.com/marcinpsk/netbox-kea-ng/commit/e25901be461b97fb2454c2e8d91f8463210f2598))
+
+### Refactoring
+
+- Render the pages with Python-Markdown in the docs media placeholders
+  ([`4f566cd`](https://github.com/marcinpsk/netbox-kea-ng/commit/4f566cd737c010c50ab9fcd31fc6732b45000eba))
+
+
 ## v3.15.1 (2026-12-06)
 
 ### Bug Fixes
