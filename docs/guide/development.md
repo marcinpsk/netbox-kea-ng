@@ -40,9 +40,12 @@ uv run --system-certs pytest -p no:django tests/ --tracing=retain-on-failure -v 
 [AGENTS.md](https://github.com/marcinpsk/netbox-kea-ng/blob/main/AGENTS.md) explains how to pick the test database and Redis values, and holds the
 repository conventions.
 
-Build the documentation site from `docs/guide/`. The `--strict` flag fails the build on a broken link:
+From the repository root, build the documentation site from the pages in `docs/guide/`. The `--strict` flag fails
+the build on a broken link and on a missing Markdown image. Without the captured screenshots, write an empty file for
+each one first. The capture suite below replaces them, and `scripts/check_docs_media.py` refuses an empty file:
 
 ```bash
+uv run python scripts/docs_media_placeholders.py docs/guide
 uv run --group docs zensical build --strict
 ```
 

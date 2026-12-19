@@ -58,6 +58,9 @@ dev = [
   "playwright>=1.62.0,<2.0.0",
   # The static ffmpeg of tests/docs_media: it encodes the documentation recordings without a system package.
   "imageio-ffmpeg>=0.6.0,<1.0.0",
+  # The renderer of scripts/docs_media_placeholders.py, which zensical also uses.
+  "markdown>=3.11,<4.0",
+  "pymdown-extensions>=12.1,<13.0",
   # The CommonMark parser of scripts/check_docs_media.py: it reads the README images as GitHub does.
   "markdown-it-py>=4.0.0,<5.0.0",
   "tree-sitter==0.27.0",
