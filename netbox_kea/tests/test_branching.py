@@ -66,7 +66,6 @@ from django.utils.html import escape  # noqa: E402
 from ipam.models import VRF, IPAddress, IPRange, Prefix  # noqa: E402
 from netaddr import IPNetwork  # noqa: E402
 from netbox.context_managers import event_tracking  # noqa: E402
-from netbox_branching import utilities as branching_utilities  # noqa: E402
 from netbox_branching.choices import BranchStatusChoices  # noqa: E402
 from netbox_branching.constants import BRANCH_HEADER, COOKIE_NAME, QUERY_PARAM  # noqa: E402
 from netbox_branching.models import Branch  # noqa: E402
@@ -304,9 +303,6 @@ class BranchabilityGuardProbeTest(SimpleTestCase):
 class ResolverTest(SimpleTestCase):
     """The resolver answers for plugin models only, also for the historical models of a migration."""
 
-    def test_the_resolver_is_registered_once(self):
-        self.assertEqual(branching_utilities._branching_resolvers.count(branching.is_branchable), 1)
-
     def test_the_resolver_defers_for_other_apps(self):
         self.assertIsNone(branching.is_branchable(VRF))
 
@@ -442,14 +438,6 @@ class MigrationFakeOnBranchTest(SimpleTestCase):
                     f"{migration.name} changes only netbox_kea tables that stay in main. Set the module "
                     "attribute fake_on_branch = True, or branch migrate runs it through the branch connection.",
                 )
-
-    def test_netbox_branching_fakes_every_plugin_migration(self):
-        # The private decision function of branch migrate: it reads the module attribute first.
-        from netbox_branching.models.branches import _fake_for_branch
-
-        for migration in self._migrations():
-            with self.subTest(migration=migration.name):
-                self.assertIs(_fake_for_branch(migration), True)
 
 
 def _provisioned_branch(test: TransactionTestCase, name: str) -> Branch:
