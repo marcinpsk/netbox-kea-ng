@@ -601,13 +601,14 @@ class _ViewTestBase(TestCase):
         )
 
     def _make_request(self):
-        """Return a RequestFactory request with the message storage that ``MessageMiddleware`` gives it."""
+        """Return a RequestFactory request with the session and the message storage that the middleware gives it."""
         from django.contrib.messages.middleware import MessageMiddleware
+        from django.contrib.sessions.middleware import SessionMiddleware
         from django.test import RequestFactory
 
         request = RequestFactory().get("/")
         request.user = self.user
-        request.session = "session"
+        SessionMiddleware(lambda request: None).process_request(request)
         MessageMiddleware(lambda request: None).process_request(request)
         return request
 

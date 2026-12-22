@@ -8,6 +8,7 @@ import requests
 from bs4 import BeautifulSoup
 from django.contrib import messages as django_messages
 from django.contrib.messages import get_messages
+from django.test import override_settings
 from django.urls import reverse
 
 from netbox_kea import display_cache, server_configuration, subnet_catalogue
@@ -228,6 +229,10 @@ class TestOneServerReadsSeveralSnapshots(_ViewTestBase):
         self.assertEqual([text for _level, text in shown].count(shared), 1)
         self.assertIn((django_messages.ERROR, shared), shown)
         self.assertEqual(shown[-1], (django_messages.ERROR, HEADLINES["configuration"]))
+
+    @override_settings(MESSAGE_STORAGE="django.contrib.messages.storage.session.SessionStorage")
+    def test_a_shared_line_takes_the_worst_level_in_session_storage(self):
+        self.test_a_shared_line_takes_the_worst_level()
 
     def test_two_servers_that_report_one_line_keep_it_each(self):
         with stub_kea(_INCOMPLETE):
