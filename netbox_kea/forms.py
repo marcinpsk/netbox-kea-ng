@@ -204,13 +204,8 @@ class _ServerConnectionFormMixin:
         try:
             validate_connection_change(self.instance, before)
         except ValidationError as exc:
-            for field, messages in exc.message_dict.items():
-                if field in self.fields:
-                    self.add_error(field, messages)
-                else:
-                    # A CSV update can omit the family column, so report its error as a labeled row error.
-                    label = Server._meta.get_field(field).verbose_name
-                    self.add_error(None, [f"{label}: {message}" for message in messages])
+            # A CSV update can omit the family column; Server labels the error of an absent field.
+            self.add_error(None, Server.label_absent_field_errors(exc, absent=set(exc.message_dict) - set(self.fields)))
 
 
 class ServerForm(_ServerConnectionFormMixin, NetBoxModelForm):

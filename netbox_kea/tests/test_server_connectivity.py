@@ -601,6 +601,32 @@ class ServerImportConnectivityTest(_ViewTestBase):
         self.server.refresh_from_db()
         self.assertEqual(self.server.ca_url, "https://kea.example.com")
 
+    def test_partial_update_reports_a_local_error_of_an_omitted_field_as_a_labeled_row_error(self):
+        self.server.dhcp6 = False
+        self.server.save()
+        pk = self.server.pk
+        cases = (
+            ("csv", f"id,dhcp4\r\n{pk},false\r\n", "DHCPv6: At least one of DHCPv4 and DHCPv6 needs to be enabled."),
+            ("yaml", f"- id: {pk}\n  dhcp4: false\n", "DHCPv6: At least one of DHCPv4 and DHCPv6 needs to be enabled."),
+            (
+                "csv",
+                f"id,client_key_path\r\n{pk},/missing-key.pem\r\n",
+                "Client Certificate: Client certificate and client private key must be used together.",
+            ),
+        )
+        url = reverse("plugins:netbox_kea:server_bulk_import")
+        for data_format, data, message in cases:
+            with self.subTest(data_format=data_format, data=data):
+                with stub_kea({"version-get": _VERSION_OK}) as kea:
+                    response = self.client.post(url, {"data": data, "format": data_format, "csv_delimiter": ","})
+                    self.assertEqual(response.status_code, 200)
+                    self.assertContains(response, message)
+                    self.assertEqual(kea.requests, [])
+                self.server.refresh_from_db()
+                self.assertTrue(self.server.dhcp4)
+                self.assertFalse(self.server.dhcp6)
+                self.assertEqual(self.server.client_key_path, "")
+
 
 _SPLIT_URLS = {"dhcp4_url": "https://v4.example.invalid", "dhcp6_url": "https://v6.example.invalid"}
 _BULK_FIELDS = frozenset({"has_control_agent", "dhcp4", "dhcp6"})

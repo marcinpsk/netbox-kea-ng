@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Marcin Zieba <marcinpsk@gmail.com>
 # SPDX-FileCopyrightText: 2023 Devon Mar <devon-mar@users.noreply.github.com>
 # SPDX-License-Identifier: Apache-2.0
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from contextvars import Context, ContextVar, copy_context
 from dataclasses import asdict, astuple, dataclass
 from dataclasses import field as dataclass_field
@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TypeVar, cast, get_args
 
 from django.contrib.contenttypes.fields import GenericForeignKey
-from django.core.exceptions import ValidationError
+from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import connection, models
 from django.db.models.functions import MD5
@@ -332,6 +332,31 @@ class Server(JobsMixin, NetBoxModel):
             write_guard=branching.bind(),
             on_write=partial(display_cache.rotate_after_write, self),
         )
+
+    def full_clean(self, exclude=None, validate_unique=True, validate_constraints=True) -> None:
+        """Validate locally; report an error of an excluded field as a labeled non-field error, as Django documents."""
+        try:
+            super().full_clean(
+                exclude=exclude, validate_unique=validate_unique, validate_constraints=validate_constraints
+            )
+        except ValidationError as error:
+            raise self.label_absent_field_errors(error, exclude or ()) from error
+
+    @classmethod
+    def label_absent_field_errors(cls, error: ValidationError, absent: Collection[str]) -> ValidationError:
+        """Return *error* with the error of each field in *absent* as a non-field error that starts with its label."""
+        if not hasattr(error, "error_dict"):
+            return error
+        mapped: dict[str, list[ValidationError]] = {}
+        for field, field_errors in error.error_dict.items():
+            if field != NON_FIELD_ERRORS and field in absent:
+                label = cls._meta.get_field(field).verbose_name
+                mapped.setdefault(NON_FIELD_ERRORS, []).extend(
+                    ValidationError(f"{label}: {message}") for item in field_errors for message in item.messages
+                )
+            else:
+                mapped.setdefault(field, []).extend(field_errors)
+        return ValidationError(mapped)
 
     def clean(self) -> None:
         """Validate the local Server configuration."""
