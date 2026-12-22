@@ -28,6 +28,7 @@ from django.db.models.signals import post_delete
 from ..models import MAPPING_KINDS, KeaDhcpLink, exact_source, mapping_identity, next_confirmation_number
 from .dhcp_import_plan import MappingSource, mapped_kinds
 from .dhcp_import_report import Kind
+from .dhcp_import_summary import ImportRefused
 from .dhcp_plugin_capabilities import PLUGIN_APP_LABEL, plugin_model
 
 if TYPE_CHECKING:
@@ -54,9 +55,21 @@ def mapped_target(server, family: int, source: MappingSource):
 def observe_mapping(server, family: int, target, source: MappingSource):
     """Record a source association, or refresh its observation without a semantic history change.
 
-    Each call confirms the mapping with a new number of the confirmation sequence (ADR 0006).
+    Each call confirms the mapping with a new number of the confirmation sequence (ADR 0006). It first locks the row of
+    *target* until the transaction ends, so a delete in another transaction waits for the commit, and the mapping never
+    names a row that is gone.
+
+    Raises:
+        ImportRefused: When another transaction deleted *target*.
+
     """
     from django.contrib.contenttypes.models import ContentType
+
+    if not type(target)._base_manager.select_for_update().filter(pk=target.pk).exists():
+        raise ImportRefused(
+            "Another transaction deleted a DHCP plugin row that the import writes. "
+            f"Nothing changed for DHCPv{family}. Retry this operation."
+        )
 
     association = {
         **_source_columns(server, family, source),

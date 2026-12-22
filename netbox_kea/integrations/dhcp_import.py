@@ -30,8 +30,7 @@ from ..read_failure import ReadFailure, attempt
 from ..server_configuration import ServerConfigurationSnapshot
 from . import dhcp_plugin
 from .dhcp_import_report import ImportEntry, Kind, Reason, not_written
-from .dhcp_import_summary import ImportSummary
-from .dhcp_plugin import ImportEventsNotDispatched, ImportRefused
+from .dhcp_import_summary import ImportEventsNotDispatched, ImportRefused, ImportSummary
 from .dhcp_plugin_capabilities import PLUGIN_APP_LABEL
 
 if TYPE_CHECKING:

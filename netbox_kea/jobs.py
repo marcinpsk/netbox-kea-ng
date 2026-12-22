@@ -487,8 +487,7 @@ class KeaIpamSyncJob(JobRunner):
             run_dhcp_plugin_import,
         )
         from .integrations.dhcp_import_report import Outcome
-        from .integrations.dhcp_import_summary import ImportSummary
-        from .integrations.dhcp_plugin import ImportRefused
+        from .integrations.dhcp_import_summary import ImportRefused, ImportSummary
         from .models import DhcpImportTrigger
 
         run = f"Scheduled DHCP Import of Server {server.name}"

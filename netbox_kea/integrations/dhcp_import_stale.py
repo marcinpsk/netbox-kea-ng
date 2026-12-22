@@ -231,6 +231,22 @@ def _relied_on_detail(row: _StaleRow, what: str) -> str:
     return f"It is kept because its removal relies on the removal of {_counted_rows([row.target])}, which {what}."
 
 
+def _locked(stale: dict[tuple, _StaleRow]) -> dict[tuple, _StaleRow]:
+    """Lock each stale row until the transaction ends, in a fixed order, and leave out a row that is gone.
+
+    A new child takes a key share lock on its parent, so a child insert in another transaction waits for the commit,
+    and the removal plan sees every row that the delete reaches.
+    """
+    present: set[tuple] = set()
+    by_model: dict[Any, list[int]] = {}
+    for model, pk in sorted(stale, key=lambda key: (key[0]._meta.label, key[1])):
+        by_model.setdefault(model, []).append(pk)
+    for model, pks in by_model.items():
+        rows = model._base_manager.select_for_update().filter(pk__in=pks).order_by("pk")
+        present.update((model, pk) for pk in rows.values_list("pk", flat=True))
+    return {key: row for key, row in stale.items() if key in present}
+
+
 def _removal_set(
     stale: dict[tuple, _StaleRow], mapped_options: frozenset[tuple]
 ) -> tuple[dict[tuple, _RemovalPlan], dict[tuple, str]]:
@@ -371,13 +387,14 @@ class StaleJudgment:
     staying: dict[tuple, str]
 
 
-def stale_judgment(server, plan: FamilyPlan, observed: Mapping[Kind, KindObservation]) -> StaleJudgment:
+def stale_judgment(server, plan: FamilyPlan, observed: Mapping[Kind, KindObservation], *, lock: bool) -> StaleJudgment:
     """Judge each mapped row of the family of *plan* against the read that *observed* gives. It writes nothing.
 
     A mapping confirmed with a number at or above the cutoff of the plan belongs to a newer read, so it is never stale
     here. The import lock keeps two runs of one Server apart; the cutoff covers any other writer. A plan without a
-    cutoff can judge no unobserved mapping. :func:`_removal_set` then finds the stale rows whose deletion removes or
-    changes no kept row, and no mapped Option that the run keeps.
+    cutoff can judge no unobserved mapping. With *lock* (the import, which removes the rows in the same transaction),
+    it locks each stale row first (:func:`_locked`). :func:`_removal_set` then finds the stale rows whose deletion
+    removes or changes no kept row, and no mapped Option that the run keeps.
     """
     family = plan.family
     judged: dict[Kind, dict[MappingSource, Any]] = {kind: {} for kind in mapped_kinds(family)}
@@ -388,6 +405,8 @@ def stale_judgment(server, plan: FamilyPlan, observed: Mapping[Kind, KindObserva
         rows[source.kind][source] = link.sys4_object
     splits = {kind: observed[kind].judge(rows, family) for kind, rows in judged.items()}
     stale = {_row_key(row): _StaleRow(source, row) for split in splits.values() for source, row in split.stale.items()}
+    if lock:
+        stale = _locked(stale)
     plans, staying = _removal_set(stale, mapped_option_keys())
     kinds = {
         kind: KindJudgment(

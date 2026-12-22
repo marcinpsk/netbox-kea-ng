@@ -36,6 +36,7 @@ from ..integrations.dhcp_import_mappings import mapped_rows
 from ..integrations.dhcp_import_plan import MappingSource, mapped_kinds, observations, plan_family
 from ..integrations.dhcp_import_report import KIND_LABELS, OUTCOME_LABELS, Kind, Outcome
 from ..integrations.dhcp_import_stale import stale_judgment
+from ..integrations.dhcp_import_summary import ImportEventsNotDispatched, ImportRefused
 from ..models import DhcpImportTrigger, Server
 from ..sync_permissions import sync_gate
 from ..tables import DhcpImportEntryTable
@@ -233,7 +234,7 @@ def family_drift(server: Server, family: Family, user) -> FamilyDrift:
         return drift
     plan = plan_family(read.config, read.reservations)
     observed = observations(plan)
-    judgment = stale_judgment(server, plan, observed)
+    judgment = stale_judgment(server, plan, observed, lock=False)
     for kind in mapped_kinds(family):
         observation, judged = observed[kind], judgment.kinds[kind]
         missing = dict.fromkeys(observation.sources - judged.observed.keys())
@@ -462,10 +463,10 @@ class ServerDhcpPluginSyncNowView(ServerAccessMixin, View):
 
         try:
             results = run_dhcp_plugin_import(server, DhcpImportTrigger.MANUAL)
-        except (dhcp_plugin.ImportRefused, UnsupportedPluginVersion) as error:
+        except (ImportRefused, UnsupportedPluginVersion) as error:
             messages.error(request, error.message)
             return redirect
-        except dhcp_plugin.ImportEventsNotDispatched:
+        except ImportEventsNotDispatched:
             logger.exception("The events of the DHCP-plugin import for server %s could not be dispatched", server.name)
             messages.error(
                 request,

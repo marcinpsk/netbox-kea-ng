@@ -16,7 +16,7 @@ from django.test import TestCase, TransactionTestCase, override_settings
 from ipam.models import IPAddress
 
 from netbox_kea import event_scope
-from netbox_kea.integrations.dhcp_plugin import ImportEventsNotDispatched
+from netbox_kea.integrations.dhcp_import_summary import ImportEventsNotDispatched
 from netbox_kea.ipam_reconciliation import SyncReport
 from netbox_kea.jobs import KeaIpamSyncJob
 from netbox_kea.models import (
@@ -490,6 +490,30 @@ class ScheduledImportTest(_ScheduledImportTestCase):
         lines = _scheduled_lines(job)
         self.assertTrue(any(re.search(r"DHCPv6: .* failed=[1-9]", line) for line in lines), lines)
         self.assertEqual(lines[-1], "Scheduled DHCP Import complete: servers=1 failed=1")
+
+    def test_an_apply_lock_refusal_after_the_reads_fails_the_server_and_the_job(self):
+        from netbox_kea.integrations.dhcp_plugin import APPLY_LOCK
+
+        server = _server("apply-busy")
+        holder = _new_session()
+        try:
+            with holder.cursor() as cursor:
+                cursor.execute("SELECT pg_advisory_lock(%s, %s)", APPLY_LOCK)
+            job = self._run_failed(_kea())
+        finally:
+            holder.close()
+
+        run = DhcpImportRun.objects.get(server=server)
+        self.assertEqual(
+            set(run.entries.values_list("kind", "outcome", "reason", "kea_path")),
+            {("server", "skipped", "write_failed", "Dhcp4")},
+        )
+        self.assertIn(
+            "Scheduled DHCP Import of Server apply-busy failed: Another DHCP Import holds the DHCP plugin. Nothing "
+            "changed for DHCPv4. Retry this operation.",
+            _scheduled_lines(job),
+        )
+        self.assertEqual(_scheduled_lines(job)[-1], "Scheduled DHCP Import complete: servers=1 failed=1")
 
     def test_an_unsupported_plugin_version_is_logged_and_fails_the_job(self):
         _server("old-plugin")

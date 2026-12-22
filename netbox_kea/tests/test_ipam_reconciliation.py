@@ -1972,6 +1972,7 @@ class IPAMPhaseConcurrencyTest(ConcurrencyHarness):
         from django.db import DatabaseError
         from netaddr import IPNetwork
 
+        from netbox_kea.integrations.dhcp_plugin import APPLY_LOCK
         from netbox_kea.ipam_reconciliation import ReservationObservation, SubnetClaim
         from netbox_kea.models import Server
         from netbox_kea.reservations import ReservationSnapshot
@@ -2009,7 +2010,7 @@ class IPAMPhaseConcurrencyTest(ConcurrencyHarness):
 
         def observe_import(execute, sql, params, many, context):
             nonlocal identity_locks
-            if "pg_advisory" in sql or "pg_try_advisory" in sql:
+            if ("pg_advisory" in sql or "pg_try_advisory" in sql) and tuple(params or ()) != APPLY_LOCK:
                 identity_locks += 1
                 if identity_locks == 2:
                     later_row.set()

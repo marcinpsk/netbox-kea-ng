@@ -646,7 +646,7 @@ class StoppedRunTest(TransactionTestCase):
 
     def test_a_reference_deleted_before_the_commit_refuses_the_family(self):
         from netbox_kea.integrations.dhcp_import import run_dhcp_plugin_import
-        from netbox_kea.integrations.dhcp_plugin import ImportRefused
+        from netbox_kea.integrations.dhcp_import_summary import ImportRefused
 
         with mac_deleted_before_commit(_LOST_MAC), stub_kea(_TWO_FAMILIES):
             with self.assertRaises(ImportRefused) as refused:
@@ -720,6 +720,165 @@ def _held_elsewhere(server: Server) -> bool:
     return not taken
 
 
+class ApplyLockRefusalTest(_ImportRunTestCase):
+    """In a caller's transaction, a run whose apply lock another import holds refuses the family and stores its result."""
+
+    def test_a_run_refused_by_the_apply_lock_stores_its_result(self):
+        from netbox_kea.integrations.dhcp_plugin import APPLY_LOCK
+
+        holder = _new_session()
+        try:
+            with holder.cursor() as cursor:
+                cursor.execute("SELECT pg_advisory_lock(%s, %s)", APPLY_LOCK)
+            response = self._run()
+        finally:
+            holder.close()
+
+        self.assertEqual(
+            [str(message) for message in get_messages(response.wsgi_request)],
+            ["Another DHCP Import holds the DHCP plugin. Nothing changed for DHCPv4. Retry this operation."],
+        )
+        run = DhcpImportRun.objects.get(server=self.server)
+        self.assertEqual(_entries(run), {("server", "skipped", "write_failed", "Dhcp4")})
+        self.assertIn("stopped", DhcpImportEntry.objects.get(run=run).detail)
+        self.assertFalse(KeaDhcpLink.objects.filter(server=self.server).exists())
+
+
+def _waiting_for(key: tuple[int, int]) -> bool:
+    """Return whether a session waits for the two-key advisory lock *key*."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted "
+            "AND classid = %s::oid AND objid = %s::oid AND objsubid = 2)",
+            [key[0] & 0xFFFFFFFF, key[1] & 0xFFFFFFFF],
+        )
+        return cursor.fetchone()[0]
+
+
+def _refused_lock(table: str, pk: int, mode: str) -> bool:
+    """Return whether another session cannot take the row lock *mode* of row *pk* of *table* now (SQLSTATE 55P03)."""
+    other = _new_session()
+    try:
+        with other.cursor() as cursor:
+            # The table and the mode come from the test, not from input.
+            cursor.execute(f'SELECT 1 FROM "{table}" WHERE id = %s FOR {mode} NOWAIT', [pk])  # noqa: S608
+            if cursor.fetchone() is None:
+                raise AssertionError(f"Another session sees no row {pk} of {table}.")
+    except cast(Any, connection).Database.Error as error:
+        if error.sqlstate != "55P03":
+            raise
+        return True
+    finally:
+        other.close()
+    return False
+
+
+class ImportLockWaitTest(TransactionTestCase):
+    """The locks that keep an import apart from other writers, on committed rows and a real second session."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not apps.is_installed(DHCP_PLUGIN):
+            raise unittest.SkipTest(f"{DHCP_PLUGIN} not installed")
+        super().setUpClass()
+
+    def setUp(self):
+        self.server = _make_db_server(name="lock-wait", sync_dhcp_plugin_enabled=True, dhcp6=False)
+
+    def _import(self, config: dict, hosts: dict) -> list:
+        from netbox_kea.integrations.dhcp_import import run_dhcp_plugin_import
+
+        try:
+            with stub_kea(_sync_responses(config, hosts)):
+                return run_dhcp_plugin_import(self.server, DhcpImportTrigger.MANUAL)
+        finally:
+            connections.close_all()
+
+    def test_an_import_that_opens_its_transaction_waits_for_the_apply_lock(self):
+        from netbox_kea.integrations.dhcp_plugin import APPLY_LOCK
+
+        results: list = []
+        holder = _new_session()
+        try:
+            with holder.cursor() as cursor:
+                cursor.execute("SELECT pg_advisory_lock(%s, %s)", APPLY_LOCK)
+            worker = threading.Thread(target=lambda: results.append(self._import(_stale_config(), _stale_hosts())))
+            worker.start()
+            deadline = timezone.now() + timedelta(seconds=20)
+            while worker.is_alive() and not _waiting_for(APPLY_LOCK) and timezone.now() < deadline:
+                threading.Event().wait(0.05)
+            waited = _waiting_for(APPLY_LOCK)
+        finally:
+            holder.close()
+        worker.join(timeout=60)
+
+        self.assertTrue(waited, "The import did not wait for the apply lock")
+        ((family, summary),) = results[0]
+        self.assertEqual((family, summary.errors), (4, 0), summary.warnings)
+
+    def test_a_confirmed_mapping_locks_its_target_until_the_commit(self):
+        from netbox_kea.integrations.dhcp_import_mappings import observe_mapping
+        from netbox_kea.integrations.dhcp_import_plan import ServerKey
+
+        dhcp_server = apps.get_model(DHCP_PLUGIN, "DHCPServer").objects.create(name="locked target")
+        table = dhcp_server._meta.db_table
+        with transaction.atomic():
+            observe_mapping(self.server, 4, dhcp_server, ServerKey().source)
+
+        with transaction.atomic():
+            observe_mapping(self.server, 4, dhcp_server, ServerKey().source)
+            locked = _refused_lock(table, dhcp_server.pk, "UPDATE")
+
+        self.assertTrue(locked, "A delete in another session did not wait for the confirmed target")
+        self.assertFalse(_refused_lock(table, dhcp_server.pk, "UPDATE"))
+
+    def test_a_mapping_of_a_target_that_another_session_deleted_is_refused(self):
+        from netbox_kea.integrations.dhcp_import_mappings import observe_mapping
+        from netbox_kea.integrations.dhcp_import_plan import ServerKey
+        from netbox_kea.integrations.dhcp_import_summary import ImportRefused
+
+        dhcp_server = apps.get_model(DHCP_PLUGIN, "DHCPServer").objects.create(name="deleted target")
+        other = _new_session()
+        try:
+            with other.cursor() as cursor:
+                table = dhcp_server._meta.db_table
+                cursor.execute(f'DELETE FROM "{table}" WHERE id = %s', [dhcp_server.pk])  # noqa: S608
+            other.commit()
+        finally:
+            other.close()
+
+        with self.assertRaises(ImportRefused) as refused, transaction.atomic():
+            observe_mapping(self.server, 4, dhcp_server, ServerKey().source)
+
+        self.assertEqual(
+            refused.exception.message,
+            "Another transaction deleted a DHCP plugin row that the import writes. Nothing changed for DHCPv4. "
+            "Retry this operation.",
+        )
+        self.assertFalse(KeaDhcpLink.objects.exists())
+
+    def test_the_removal_plan_reads_the_children_of_a_stale_subnet_under_its_row_lock(self):
+        config = _stale_config()
+        self._import(config, _stale_hosts())
+        stale = KeaDhcpLink.objects.get(server=self.server, kind="subnet", kea_subnet_id=42).sys4_object
+        pool_table = apps.get_model(DHCP_PLUGIN, "Pool")._meta.db_table
+        del config[4]["subnet4"][1]
+        probes: list[bool] = []
+
+        def probe(execute, sql, params, many, context):
+            # A Pool insert takes a key share lock on its Subnet; the plan reads the Pools of the stale Subnet here.
+            if not probes and f'FROM "{pool_table}"' in sql and '"subnet_id" IN' in sql and stale.pk in (params or ()):
+                probes.append(_refused_lock(stale._meta.db_table, stale.pk, "KEY SHARE"))
+            return execute(sql, params, many, context)
+
+        with connection.execute_wrapper(probe):
+            ((_, summary),) = self._import(config, _stale_hosts())
+
+        self.assertEqual(probes, [True], "A Pool insert into the stale Subnet did not wait for the removal")
+        self.assertFalse(KeaDhcpLink.objects.filter(server=self.server, kind="subnet", kea_subnet_id=42).exists())
+        self.assertEqual(summary.errors, 0, summary.warnings)
+
+
 class ServerImportLockTest(_ImportRunTestCase):
     """Two DHCP Imports of one Server never interleave: a run holds a Server lock from its first Kea read to its result."""
 
@@ -770,7 +929,7 @@ class ServerImportLockTest(_ImportRunTestCase):
 
     def test_a_run_holds_the_lock_after_its_read_so_a_second_run_cannot_interleave(self) -> None:
         from netbox_kea.integrations.dhcp_import import run_dhcp_plugin_import
-        from netbox_kea.integrations.dhcp_plugin import ImportRefused
+        from netbox_kea.integrations.dhcp_import_summary import ImportRefused
 
         refusals: list[str] = []
         responses = _kea()
