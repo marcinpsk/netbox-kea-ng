@@ -1647,10 +1647,11 @@ rules:
       Do not import a private name (a name that starts with one `_`) of another package in production code (ADR
       0017). A release of netbox-branching, NetBox or Django can rename or remove it without notice, and an import
       at startup then stops NetBox. Use a documented API: a public function, a signal or a hook. The rule sees
-      `from <module> import _x`, also inside parentheses and with `as`, for each module outside `netbox_kea`.
-      Allowed: a dunder name such as `__version__`, and a private alias of a public name (`import x as _y`).
-      Limits: `import package._module`, `getattr()` and the tests are not seen. An attribute read of a private
-      name is the rule `kea-foreign-private-attribute`.
+      `from <module> import _x`, also inside parentheses and with `as`, and an import of a private module
+      (`import package._module`, `from package._module import name`), for each module outside `netbox_kea`.
+      Allowed: a dunder name such as `__version__` or `__future__`, and a private alias of a public name
+      (`import x as _y`). Limits: `getattr()`, `importlib`, the tests and the migrations are not seen. An
+      attribute read of a private name is the rule `kea-foreign-private-attribute`.
     metadata:
       category: maintainability
       confidence: HIGH
@@ -1661,16 +1662,26 @@ rules:
       exclude:
         - "**/tests/**"
         - "**/migrations/**"
-    patterns:
-      - pattern-either:
-          - pattern: from $MODULE import $NAME
-          - pattern: from $MODULE import $NAME as $ALIAS
-      - metavariable-regex:
-          metavariable: $MODULE
-          regex: ^(?!netbox_kea(\.|$))[A-Za-z_]\w*(\.\w+)*$
-      - metavariable-regex:
-          metavariable: $NAME
-          regex: ^_(?!_)
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: from $MODULE import $NAME
+              - pattern: from $MODULE import $NAME as $ALIAS
+          - metavariable-regex:
+              metavariable: $MODULE
+              regex: ^(?!netbox_kea(\.|$))[A-Za-z_]\w*(\.\w+)*$
+          - metavariable-regex:
+              metavariable: $NAME
+              regex: ^_(?!_)
+      - patterns:
+          - pattern-either:
+              - pattern: from $MODULE import $NAME
+              - pattern: from $MODULE import $NAME as $ALIAS
+              - pattern: import $MODULE
+              - pattern: import $MODULE as $ALIAS
+          - metavariable-regex:
+              metavariable: $MODULE
+              regex: ^(?!netbox_kea(\.|$))(\w+\.)*_(?!_)\w*(\.\w+)*$
 
   - id: kea-foreign-private-attribute
     languages: [python]
@@ -1680,10 +1691,10 @@ rules:
       package in production code (ADR 0017). An assignment patches the other package, and a read depends on code
       that its next release can change. Use a documented API: a public function, a signal or a hook. The rule sees
       `<name>._x` when `<name>` comes from an import of a module outside `netbox_kea` in the same file (`import m`,
-      `from m import name`, also with `as`). Allowed: `_meta`, `_base_manager`, `_default_manager` and `_state`,
-      which Django documents, and `_replace` and `_value_`, which Python documents. Limits: a private attribute of a
-      local variable, a parameter, `self` or `super()` (for example a Django form or formset), `getattr()` and the
-      tests are not seen.
+      `from m import name`, also with `as`); the module decides, not the alias. Allowed: `_meta`, `_base_manager`,
+      `_default_manager` and `_state`, which Django documents, and `_replace` and `_value_`, which Python documents.
+      Limits: a private attribute of a local variable, a parameter, `self` or `super()` (for example a Django form
+      or formset), `getattr()`, the tests and the migrations are not seen.
     metadata:
       category: maintainability
       confidence: MEDIUM
@@ -1708,15 +1719,18 @@ rules:
                   metavariable: $MODULE
                   regex: ^(?!netbox_kea(\.|$))[A-Za-z_]\w*(\.\w+)*$
           - patterns:
-              - pattern-either:
-                  - pattern-inside: |
-                      import $OBJ
-                      ...
-                  - pattern-inside: |
-                      import $MODULE as $OBJ
-                      ...
+              - pattern-inside: |
+                  import $OBJ
+                  ...
               - metavariable-regex:
                   metavariable: $OBJ
+                  regex: ^(?!netbox_kea(\.|$))[A-Za-z_]\w*(\.\w+)*$
+          - patterns:
+              - pattern-inside: |
+                  import $MODULE as $OBJ
+                  ...
+              - metavariable-regex:
+                  metavariable: $MODULE
                   regex: ^(?!netbox_kea(\.|$))[A-Za-z_]\w*(\.\w+)*$
       - pattern: $OBJ.$NAME
       - metavariable-regex:

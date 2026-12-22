@@ -30,3 +30,14 @@ def lazy():
     from netbox_branching.utilities import _get_tracked_branch_aliases
 
     return _get_tracked_branch_aliases()
+
+# ruleid: kea-foreign-private-import
+from django.db.models._internal import Collector
+# ruleid: kea-foreign-private-import
+import _thread
+# ruleid: kea-foreign-private-import
+import django.utils._os as os_helpers
+# ok: kea-foreign-private-import
+from __future__ import annotations
+# ok: kea-foreign-private-import
+import django.utils.functional as _functional

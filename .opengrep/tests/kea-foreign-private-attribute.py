@@ -36,6 +36,17 @@ def lazy_from_import():
     signals._signals_received.pre_delete = set()
 
 
+def aliased_imports():
+    import django.forms.formsets as netbox_kea
+    import netbox_kea.forms as kea_forms
+
+    # ruleid: kea-foreign-private-attribute
+    total = netbox_kea._total_form_count
+    # ok: kea-foreign-private-attribute
+    form = kea_forms._LeaseEditForm
+    return total, form
+
+
 def allowed(model, row, instance):
     # ok: kea-foreign-private-attribute
     label = IPAddress._meta.label
