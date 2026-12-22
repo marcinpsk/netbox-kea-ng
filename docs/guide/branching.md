@@ -42,7 +42,9 @@ release in `.github/requirements-branching.txt`. List `netbox_branching` last in
 **A revert of a merged delete.** The revert restores the DHCP object, but not its DHCP Import Mapping. The next
 DHCP Import of that family then:
 
-- DHCP Server: fails for the whole family. The new DHCP server needs the name that the restored one holds.
+- DHCP Server: fails for the whole family. The new DHCP server needs the name that the restored one holds. A restored
+  DHCP server of the primary family (DHCPv4, or DHCPv6 for a DHCPv6-only Kea Server) that has the name of the Kea
+  Server is mapped again instead.
 - Shared Network: netbox-plugin-dhcp 0.2.0 cannot hold a Kea Shared Network, so the import writes none, as before
   the revert. With a DHCP plugin that can hold one, the import does not write it while the restored row holds its name.
 - client class: does not write it, because the restored row holds its name.
@@ -50,18 +52,22 @@ DHCP Import of that family then:
   restored row holds its Kea subnet ID.
 - Pool, Reservation or custom Option Definition: maps the restored row again.
 - delegated-prefix Pool: fails to write it, because the restored row holds its name.
-- DHCP Option: maps the restored Option again when it maps its restored parent again. When the parent kept its
-  mapping, the import writes a second Option, and the restored one stays as your own row.
+- DHCP Option: maps the restored Option again while the mapping of its parent does not record its Options as
+  mapped: when the import maps a restored parent again, or when an earlier run could not map all Options of the
+  parent (a custom Option Definition that failed, or a client class that it did not import). Otherwise the import
+  writes a second Option, and the restored one stays as your own row.
 
 What to do with a restored object:
 
 - The import maps a restored Pool (same Subnet and IP Range), Reservation (same identifier in the same Subnet or DHCP
   server) or custom Option Definition (same space and code) again. Keep it.
-- A restored DHCP Server: delete it, and the restored objects in it go with it. Then import again.
+- A restored DHCP Server that blocks the family: delete it, and the restored objects in it go with it. Then import
+  again.
 - A restored Shared Network, client class or delegated-prefix Pool holds the name of the new row. Delete it, or rename
   it and keep it as your own object.
-- A restored Subnet holds the Kea subnet ID of the new row. Delete it, or give it another Subnet ID and keep it as
-  your own object.
+- A restored Subnet holds the Kea subnet ID and the generated name of the new row, and its restored children hold the
+  names of the new children. Delete it, and its restored Pools, delegated-prefix Pools, Reservations and DHCP Options
+  go with it. To keep it instead, give it another Subnet ID and rename it and each of its children.
 - A second DHCP Option: delete the restored one, or keep it as your own.
 
 The import does not change or remove an object that you keep without a mapping. The design and its limits are in [ADR 0017](https://github.com/marcinpsk/netbox-kea-ng/blob/main/docs/adr/0017-dhcp-import-mappings-stay-in-main-and-the-plugin-uses-only-public-hooks.md).

@@ -154,7 +154,8 @@ Shared Networks, Subnets, Pools, delegated-prefix Pools and Reservations take th
 Reservations does not reach them, so a later run that reads them maps their Options.
 A branch revert of a merged delete restores an object without its mapping (see [netbox-branching](branching.md)).
 When the run maps the restored object again, its new mapping takes the restored Options. When the object kept its
-mapping, the run writes a new Option, and the restored Option stays as an Option without a mapping.
+mapping, the run takes the restored Options only while that mapping does not record its Options as mapped. Otherwise
+it writes a new Option, and the restored Option stays as an Option without a mapping.
 
 A mapping has no length limit. So a DHCP Option with many long client class names also has a mapping, and a run
 updates and removes it as any other DHCP Option.

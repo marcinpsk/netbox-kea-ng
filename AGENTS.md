@@ -182,7 +182,8 @@ uv run python scripts/check_docs_media.py site docs/guide/assets
   `RevertedTargetImportTest` in `test_branching.py` pins what the next import does for each kind that
   netbox-plugin-dhcp 0.2.0 holds (it holds no Kea Shared Network). Three locks keep the import apart from other
   writers: the apply lock (`dhcp_plugin.APPLY_LOCK`, one apply at a time), the row lock of each target in
-  `observe_mapping`, and the row lock of each stale row before the removal plan (`dhcp_import_stale._locked`).
+  `observe_mapping`, and the row lock of each stale row before the removal plan (`dhcp_import_stale._locked`). They
+  do not cover an operator edit of another field or of a generic relation, such as an Option assignment (ADR 0017).
 - **Compatibility matrix**: runs the integration suite (`test_setup.sh`) against
   NetBox v4.3 (floor), v4.7 (ceiling), and the dev snapshot (allowed to fail).
 - **Branching browser job**: the integration steps on the netbox-branching variant of the
