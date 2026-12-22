@@ -346,23 +346,28 @@ class Server(JobsMixin, NetBoxModel):
 
         self.connections_before = service_connections(self)
 
+    #: The fields of the Server form that validates this instance, or None outside a form.
+    form_fields: Collection[str] | None = None
+
     def full_clean(self, exclude=None, validate_unique=True, validate_constraints=True) -> None:
-        """Validate locally; report an error of an excluded field as a labeled non-field error, as Django documents."""
+        """Validate locally; in a form, report an error of a field that the form does not have as a labeled error."""
         try:
             super().full_clean(
                 exclude=exclude, validate_unique=validate_unique, validate_constraints=validate_constraints
             )
         except ValidationError as error:
-            raise self.label_absent_field_errors(error, exclude or ()) from error
+            if self.form_fields is None:
+                raise
+            raise self.label_absent_field_errors(error, self.form_fields) from error
 
     @classmethod
-    def label_absent_field_errors(cls, error: ValidationError, absent: Collection[str]) -> ValidationError:
-        """Return *error* with the error of each field in *absent* as a non-field error that starts with its label."""
+    def label_absent_field_errors(cls, error: ValidationError, present: Collection[str]) -> ValidationError:
+        """Return *error* with the error of each field not in *present* as a non-field error that starts with its label."""
         if not hasattr(error, "error_dict"):
             return error
         mapped: dict[str, list[ValidationError]] = {}
         for field, field_errors in error.error_dict.items():
-            if field != NON_FIELD_ERRORS and field in absent:
+            if field != NON_FIELD_ERRORS and field not in present:
                 label = cls._meta.get_field(field).verbose_name
                 mapped.setdefault(NON_FIELD_ERRORS, []).extend(
                     ValidationError(f"{label}: {message}") for item in field_errors for message in item.messages

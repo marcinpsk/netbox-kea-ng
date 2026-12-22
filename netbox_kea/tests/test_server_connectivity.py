@@ -42,6 +42,14 @@ class ServerLocalValidationTest(TestCase):
                     server.full_clean()
             self.assertEqual(kea.requests, [])
 
+    def test_full_clean_with_exclude_keeps_the_field_errors(self):
+        server = Server(name="excluded-local", ca_url="https://local.example.invalid", dhcp4=False, dhcp6=False)
+        with self.assertRaises(ValidationError) as error:
+            server.full_clean(exclude={"dhcp6"})
+        self.assertEqual(
+            error.exception.message_dict, {"dhcp6": ["At least one of DHCPv4 and DHCPv6 needs to be enabled."]}
+        )
+
     def test_invalid_local_configuration_sends_no_http(self):
         cases = (
             ({"dhcp4": False, "dhcp6": False}, "dhcp6"),
@@ -212,6 +220,20 @@ class ServerSubmissionConnectivityTest(_ViewTestBase):
         self.assertEqual(kea.requests, [])
         self.server.refresh_from_db()
         self.assertEqual(self.server.ca_url, "https://kea.example.com")
+
+    def test_a_local_error_of_a_field_that_failed_form_validation_stays_on_the_field(self):
+        url = reverse("plugins:netbox_kea:server_edit", args=[self.server.pk])
+        payload = self._payload(name=self.server.name, client_cert_path="/" * 4097, client_key_path="/missing-key.pem")
+        with stub_kea({"version-get": _VERSION_OK}) as kea:
+            response = self.client.post(url, payload)
+        self.assertEqual(response.status_code, 200)
+        form = response.context["form"]
+        self.assertEqual(len(form.errors["client_cert_path"]), 2)
+        self.assertIn(
+            "Client certificate and client private key must be used together.", form.errors["client_cert_path"]
+        )
+        self.assertEqual(form.non_field_errors(), [])
+        self.assertEqual(kea.requests, [])
 
     def test_add_and_edit_pages_send_no_http(self):
         urls = (
@@ -648,6 +670,20 @@ class ServerImportConnectivityTest(_ViewTestBase):
                 self.assertTrue(self.server.dhcp4)
                 self.assertFalse(self.server.dhcp6)
                 self.assertEqual(self.server.client_key_path, "")
+
+    def test_a_local_error_of_a_blank_column_stays_on_its_field(self):
+        self.server.dhcp6 = False
+        self.server.save()
+        csv = f"id,dhcp4,dhcp6\r\n{self.server.pk},false,\r\n"
+        with stub_kea({"version-get": _VERSION_OK}) as kea:
+            response = self.client.post(
+                reverse("plugins:netbox_kea:server_bulk_import"), {"data": csv, "format": "csv", "csv_delimiter": ","}
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Record 1 dhcp6: At least one of DHCPv4 and DHCPv6 needs to be enabled.")
+        self.assertEqual(kea.requests, [])
+        self.server.refresh_from_db()
+        self.assertTrue(self.server.dhcp4)
 
 
 _SPLIT_URLS = {"dhcp4_url": "https://v4.example.invalid", "dhcp6_url": "https://v6.example.invalid"}
