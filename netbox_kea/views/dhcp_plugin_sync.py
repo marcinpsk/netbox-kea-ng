@@ -308,14 +308,14 @@ def _names(rows: list, options: list, user) -> dict[tuple[str, int], str]:
     owners = {}
     if definitions:
         meta = definitions[0]._meta
-        for field in ("dhcp_server", "client_class"):
-            pks = {getattr(definition, f"{field}_id") for definition in definitions} - {None}
-            owners[field] = _restricted(meta.get_field(field).related_model, pks, user)
+        for relation in ("dhcp_server", "client_class"):
+            pks = {getattr(definition, f"{relation}_id") for definition in definitions} - {None}
+            owners[relation] = _restricted(meta.get_field(relation).related_model, pks, user)
 
     def definition_name(definition) -> str:
         name = f"{definition.space} {definition.name} ({definition.code})"
-        for field, viewable in owners.items():
-            owner = viewable.get(getattr(definition, f"{field}_id"))
+        for relation, viewable in owners.items():
+            owner = viewable.get(getattr(definition, f"{relation}_id"))
             if owner is not None:
                 return f"{name} [{owner.name}]"
         return name
