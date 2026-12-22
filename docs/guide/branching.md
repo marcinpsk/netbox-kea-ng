@@ -43,7 +43,9 @@ release in `.github/requirements-branching.txt`. List `netbox_branching` last in
 DHCP Import of that family then:
 
 - DHCP Server: fails for the whole family. The new DHCP server needs the name that the restored one holds.
-- Shared Network or client class: does not write it, because the restored row holds its name.
+- Shared Network: netbox-plugin-dhcp 0.2.0 cannot hold a Kea Shared Network, so the import writes none, as before
+  the revert. With a DHCP plugin that can hold one, the import does not write it while the restored row holds its name.
+- client class: does not write it, because the restored row holds its name.
 - Subnet: does not write it, nor its Pools, delegated-prefix Pools, Reservations and DHCP Options, because the
   restored row holds its Kea subnet ID.
 - Pool, Reservation or custom Option Definition: maps the restored row again.
@@ -51,8 +53,18 @@ DHCP Import of that family then:
 - DHCP Option: maps the restored Option again when it maps its restored parent again. When the parent kept its
   mapping, the import writes a second Option, and the restored one stays as your own row.
 
-Delete or rename the restored object before you import again, or keep it as your own object. The design and its
-limits are in [ADR 0017](https://github.com/marcinpsk/netbox-kea-ng/blob/main/docs/adr/0017-dhcp-import-mappings-stay-in-main-and-the-plugin-uses-only-public-hooks.md).
+What to do with a restored object:
+
+- The import maps a restored Pool (same Subnet and IP Range), Reservation (same identifier in the same Subnet or DHCP
+  server) or custom Option Definition (same space and code) again. Keep it.
+- A restored DHCP Server: delete it, and the restored objects in it go with it. Then import again.
+- A restored Shared Network, client class or delegated-prefix Pool holds the name of the new row. Delete it, or rename
+  it and keep it as your own object.
+- A restored Subnet holds the Kea subnet ID of the new row. Delete it, or give it another Subnet ID and keep it as
+  your own object.
+- A second DHCP Option: delete the restored one, or keep it as your own.
+
+The import does not change or remove an object that you keep without a mapping. The design and its limits are in [ADR 0017](https://github.com/marcinpsk/netbox-kea-ng/blob/main/docs/adr/0017-dhcp-import-mappings-stay-in-main-and-the-plugin-uses-only-public-hooks.md).
 
 **Upgrade with open branches.** Earlier releases let netbox-branching copy the Kea servers table
 into each new branch. Nothing removes that copy: branch sync no longer updates it, and branch
@@ -63,4 +75,6 @@ merged, and create new branches after the upgrade. If a branch changed a Kea ser
 it and make the change again in main: the change log holds a placeholder, not the password, so a
 merge can write the placeholder to main. A merged branch keeps its schema until you
 archive it; archive it when you no longer need to revert it. Earlier releases also let netbox-branching copy the
-DHCP Import Mappings table into each new branch. Nothing reads that copy.
+DHCP Import Mappings table into each new branch. Nothing reads that copy. A branch that an earlier release merged, and
+that deleted a mapped DHCP object, cannot be reverted after the upgrade: its change log holds the mapping delete
+without the confirmation number that a mapping needs, so the revert fails and changes nothing.

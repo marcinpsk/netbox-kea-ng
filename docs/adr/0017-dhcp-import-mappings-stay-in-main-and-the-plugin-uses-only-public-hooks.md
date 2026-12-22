@@ -44,6 +44,14 @@ branching resolver answers `False` for each of them, and ADR 0007 applies to map
 - `dhcp_plugin.apply_plan()` refuses a branch and opens one transaction for each family. It maps a foreign key
   violation at its COMMIT to the `ImportRefused` retry refusal, and an event dispatch failure after its COMMIT to
   `ImportEventsNotDispatched`. The import lock of each Server keeps two runs of one Server apart.
+- The apply of each family holds a PostgreSQL advisory transaction lock (`APPLY_LOCK`, the key of ADR 0008), so the
+  applies of two imports never interleave, also for two Servers. It waits when it opens its transaction, and it
+  refuses with the retry message in a transaction of its caller.
+- `observe_mapping()` locks the row of the target (`select_for_update()`) and refuses with the retry message when
+  another transaction deleted it. So a delete in another transaction waits for the commit, and a mapping never names
+  a row that is gone.
+- The stale removal locks each stale row before it reads the rows that the delete reaches. A new child takes a key
+  share lock on its parent, so it waits for the import, and the delete never removes a row that the plan did not see.
 - The OpenGrep rules `kea-foreign-private-import` and `kea-foreign-private-attribute` refuse an import of a private
   name of another package, and a read or a write of a private attribute of an imported module or class.
 
@@ -53,7 +61,9 @@ Each check of ADR 0008 that this change removes, and each loss that it accepts:
 
 - A revert of a merged target delete restores the target without its mapping. The next import of the family:
   - DHCP Server: the import of the family fails. The new DHCP server needs the name that the restored row holds.
-  - Shared Network: not written. The restored row holds its name.
+  - Shared Network: netbox-plugin-dhcp 0.2.0 holds no Kea Shared Network, so the import writes none (`plugin_gap`),
+    with or without the revert. With a DHCP plugin that can hold one, the import does not write it while the restored
+    row holds its name (from the code; no test covers it).
   - Subnet: not written, nor its Pools, delegated-prefix Pools, Reservations and DHCP Options. The restored row
     holds its Kea subnet ID.
   - Pool: the import maps the restored row.
@@ -70,8 +80,11 @@ Each check of ADR 0008 that this change removes, and each loss that it accepts:
   Tag identities that a target refers to.
 - A revert no longer restores a mapping or its `options_mapped` value, and no longer checks that the source Server
   of the mapping exists.
-- No advisory lock keeps an import, a target delete and a branch merge or revert apart. A deleted reference still
-  fails the COMMIT of the import, which refuses the family with the retry message.
+- Apart from the row locks above, no lock keeps a delete in main or a branch merge or revert apart from an import. A
+  deleted reference still fails the COMMIT of the import, which refuses the family with the retry message.
+- A branch that an earlier release merged, and that deleted a mapped DHCP object, cannot be reverted after the
+  upgrade. Its change log holds the mapping delete without `confirmation`, which ADR 0008 left out of mapping history,
+  and the column is not nullable, so the restore fails `full_clean()`. The revert fails and changes nothing.
 - A deadlock or lock timeout in a request is no longer a retry refusal. NetBox shows its error.
 - A branch no longer checks its copy of the mapping table or the branching exemptions of the target models: it
   reads main's mappings. The DHCP Plugin page no longer shows that mappings are unavailable, and the
@@ -83,6 +96,6 @@ Each check of ADR 0008 that this change removes, and each loss that it accepts:
 - NetBox starts with netbox-branching 1.2.5. A change to private code of netbox-branching, NetBox or Django does not
   stop NetBox at startup.
 - Every branch reads main's mappings, and the DHCP Plugin page and its drift card work in every branch.
-- An operator who reverts a merged delete of a DHCP target deletes or renames the restored row before the next import,
-  or keeps it as an operator's row.
+- After a revert of a merged delete, the operator deletes a restored row that blocks the import, or renames it (or
+  gives a Subnet another Subnet ID) and keeps it as an operator's row. The branching guide lists each kind.
 - An open branch from an earlier release keeps its copy of the mapping table, and nothing reads it.

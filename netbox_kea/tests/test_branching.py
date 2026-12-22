@@ -1087,7 +1087,7 @@ _REVERTED_HOSTS = [
 
 
 class RevertedTargetImportTest(TransactionTestCase):
-    """The next import after a revert of a merged target delete, for each mapped kind (ADR 0017, accepted limits)."""
+    """The next import after a revert of a merged target delete (ADR 0017), for each kind that the pinned plugin holds."""
 
     def setUp(self):
         if not apps.is_installed("netbox_dhcp"):

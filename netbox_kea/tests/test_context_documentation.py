@@ -119,10 +119,15 @@ def test_context_gives_every_object_that_an_import_writes_a_mapping():
     assert "A DHCP Option without a mapping, for example one that an operator adds, is not the import's." in mapping
 
 
-def test_the_dhcp_import_guide_names_only_the_upgrade_as_taking_an_unmapped_option():
-    """Every imported DHCP Option has a mapping, so only the upgrade takes an Option without one."""
+def test_the_dhcp_import_guide_names_only_a_new_mapping_as_taking_an_unmapped_option():
+    """Every imported DHCP Option has a mapping, so only a new mapping of its object takes an Option without one."""
     guide = " ".join((REPOSITORY_ROOT / "docs/guide/dhcp-import.md").read_text().split())
 
-    assert "A Kea option without a mapped Option gets a new DHCP Option. Only the upgrade is an exception." in guide
+    assert (
+        "A Kea option without a mapped Option gets a new DHCP Option. A new mapping of its object is the exception: "
+        "on the first run after the upgrade, and on the first run that maps an object again, for example one that a "
+        "branch revert restored without its mapping."
+    ) in guide
+    assert "A branch revert keeps the fact that the Options of an object are mapped" not in guide
     assert "Kea refuses a Subnet without a subnet ID, so the import reports such a Subnet entry as invalid" in guide
     assert "On every run, such an Option takes an Option without a mapping" not in guide
