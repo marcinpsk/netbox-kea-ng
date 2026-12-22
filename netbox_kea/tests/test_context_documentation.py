@@ -101,12 +101,12 @@ def test_the_mapping_kind_lists_name_every_kind_of_mapping_kinds():
     for path, start, end, expected in passages:
         text = " ".join((REPOSITORY_ROOT / path).read_text().split()).lower()
         passage = text.split(start, 1)[1].split(end, 1)[0]
-        missing[path] = []
+        missing[(path, start)] = []
         for term in expected:
             plural = "(?:es)?" if term == "client class" else "s?"
             if not re.search(rf"(?<![a-z-])(?<!delegated-prefix ){re.escape(term)}{plural}(?![a-z])", passage):
-                missing[path].append(term)
-    assert missing == {path: [] for path, *_ in passages}
+                missing[(path, start)].append(term)
+    assert missing == {(path, start): [] for path, start, *_ in passages}
 
 
 def test_context_gives_every_object_that_an_import_writes_a_mapping():
