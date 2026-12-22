@@ -1417,6 +1417,20 @@ class PluginRowWritesInBranchTest(TransactionTestCase):
         self.assertEqual((writes, kea.commands()), ([], []))
         self.assertFalse(DhcpImportRun.objects.exists())
 
+    def test_the_drift_card_in_a_branch_is_refused_and_reads_no_kea(self):
+        self.server.sync_dhcp_plugin_enabled = True
+        self.server.save()
+        client = Client()
+        client.force_login(get_user_model().objects.create_superuser("drift-in-branch"))
+        client.cookies[COOKIE_NAME] = self.branch.schema_id
+
+        with stub_kea({}) as kea:
+            response = client.get(reverse("plugins:netbox_kea:server_dhcp_plugin_drift", args=[self.server.pk]))
+
+        # A 200 reply, because htmx swaps no error reply.
+        self.assertContains(response, f"A drift read of Kea is refused. Branch {self.branch.name} is active.")
+        self.assertEqual(kea.commands(), [])
+
     def test_on_main_a_save_and_a_delete_are_not_refused(self):
         self.server.ca_url = _AFTER
         self.server.save()

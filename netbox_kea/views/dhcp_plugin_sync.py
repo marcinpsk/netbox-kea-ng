@@ -23,6 +23,7 @@ from django.views import View
 from netbox.views import generic
 from utilities.views import register_model_view
 
+from .. import branching
 from ..constants import Family
 from ..integrations import dhcp_plugin
 from ..integrations.dhcp_import import (
@@ -399,10 +400,20 @@ class ServerDhcpPluginDriftView(ServerAccessMixin, generic.ObjectView):
 
     def get_extra_context(self, request, instance):
         """Return the drift of each enabled family, or why the card cannot read it."""
-        refusal = dhcp_plugin.integration_refusal(instance)
+        refusal = dhcp_plugin.integration_refusal(instance) or _branch_refusal()
         if refusal:
             return {"drift_refusal": refusal}
         return {"families": [family_drift(instance, family, request.user) for family in enabled_versions(instance)]}
+
+
+def _branch_refusal() -> str:
+    """Return why the drift card cannot read in the active branch, or an empty string on main.
+
+    In a branch the DHCP plugin rows come from the branch and the DHCP Import Mappings from main (ADR 0017).
+    """
+    if (branch := branching.active_branch()) is None:
+        return ""
+    return str(branching.BranchActive("A drift read of Kea", branch))
 
 
 def latest_run_context(request: HttpRequest, server: Server) -> dict[str, Any]:

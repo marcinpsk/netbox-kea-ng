@@ -22,6 +22,9 @@ release in `.github/requirements-branching.txt`. List `netbox_branching` last in
   before it sends anything to Kea or writes to the database. A page shows HTTP 409 with a link to
   main; the REST API answers 409 with the code `branch_write_refused`. Plugin pages show a banner,
   and plugin and GraphQL responses carry an `X-NetBox-Kea-Sources` header.
+- In a branch, the **Drift** card of the **DHCP Plugin** page shows a refusal and reads nothing from Kea. The DHCP
+  plugin rows of a branch come from the branch, and the DHCP Import Mappings come from main, so the card cannot
+  compare them. Switch to main to see the drift.
 - A change request that still selects a branch that you can no longer use changes nothing. A
   `_branch` query that names a merged, archived, or not ready branch, and an `active_branch` cookie
   that names such a branch or a deleted one, get HTTP 409 with the code `branch_selection_unusable`.

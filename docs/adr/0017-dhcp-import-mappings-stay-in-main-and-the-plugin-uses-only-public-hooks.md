@@ -92,6 +92,7 @@ Each check of ADR 0008 that this change removes, and each loss that it accepts:
 
 - NetBox starts with netbox-branching 1.2.5. A change to private code of netbox-branching, NetBox or Django does not
   stop NetBox at startup.
-- Every branch reads main's mappings, and the DHCP Plugin page and its drift card work in every branch.
+- Every branch reads main's mappings, and the DHCP Plugin page works in every branch. Its drift card refuses in a
+  branch, because the DHCP plugin rows come from the branch and the mappings from main.
 - After a revert of a merged delete, the operator reviews each restored DHCP row before the next import.
 - An open branch from an earlier release keeps its copy of the mapping table, and nothing reads it.
