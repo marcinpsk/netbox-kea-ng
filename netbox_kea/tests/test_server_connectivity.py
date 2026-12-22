@@ -203,6 +203,27 @@ class ServerSubmissionConnectivityTest(_ViewTestBase):
         self.server.refresh_from_db()
         self.assertEqual(self.server.ca_url, "https://kea.example.com")
 
+    def test_connection_edit_with_another_field_error_sends_no_http(self):
+        url = reverse("plugins:netbox_kea:server_edit", args=[self.server.pk])
+        with stub_kea({"version-get": _VERSION_OK}) as kea:
+            response = self.client.post(url, self._payload(name="", ca_url="https://changed.example.invalid"))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(list(response.context["form"].errors), ["name"])
+        self.assertEqual(kea.requests, [])
+        self.server.refresh_from_db()
+        self.assertEqual(self.server.ca_url, "https://kea.example.com")
+
+    def test_add_and_edit_pages_send_no_http(self):
+        urls = (
+            reverse("plugins:netbox_kea:server_add"),
+            reverse("plugins:netbox_kea:server_edit", args=[self.server.pk]),
+        )
+        for url in urls:
+            with self.subTest(url=url), stub_kea({"version-get": _VERSION_OK}) as kea:
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(kea.requests, [])
+
 
 class ServerAPIConnectivityTest(_ViewTestBase):
     def setUp(self):
@@ -441,6 +462,7 @@ class ServerBulkConnectivityTest(_ViewTestBase):
                 {
                     "pk": [self.server.pk],
                     "dhcp4": "false",
+                    "has_control_agent": "false",
                     "_apply": True,
                 },
             )
@@ -449,6 +471,7 @@ class ServerBulkConnectivityTest(_ViewTestBase):
         self.assertEqual(kea.requests, [])
         self.server.refresh_from_db()
         self.assertTrue(self.server.dhcp4)
+        self.assertTrue(self.server.has_control_agent)
 
     def test_second_server_failure_rolls_back_the_batch_and_dispatches_no_events(self):
         second = _make_db_server(name="second-server")

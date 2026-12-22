@@ -164,7 +164,8 @@ uv run python scripts/check_docs_media.py site docs/guide/assets
   instead of skipping when netbox-branching is absent. `netbox_kea/branching.py` is the only
   module that imports `netbox_branching` (ADR 0007; design record #175). It uses only the documented plugin API of
   netbox-branching, and no module reads a private name of another package or patches its code (ADR 0017; OpenGrep
-  `kea-foreign-private-import` and `kea-foreign-private-attribute`).
+  `kea-foreign-private-import` and `kea-foreign-private-attribute`). `test_foreign_private_overrides.py` refuses a
+  class that overrides a private method of a base class of another package, such as `_post_clean()`.
   Every migration sets `fake_on_branch`; guard 4 in `test_branching.py` checks the value.
   `BranchRefusalMiddleware` in `branching.py` refuses every unsafe request to a netbox_kea URL
   callback in a branch, or with an unusable branch selection. Below the middleware, `KeaClient.command()`

@@ -21,7 +21,7 @@ from ..filtersets import ServerFilterSet
 from ..kea import DaemonStatus, DaemonVersion
 from ..models import Server
 from ..read_failure import ReadFailure, attempt
-from ..server_connection import service_connections, validate_connection_change
+from ..server_connection import validate_connection_change
 from ..utilities import (
     format_duration,
 )
@@ -185,17 +185,13 @@ class ServerBulkEditView(generic.BulkEditView):
     table = tables.ServerTable
     form = forms.ServerBulkEditForm
 
-    def _update_objects(self, form, request):
-        """Check native updated candidates inside the bulk transaction and permission scope."""
-        before = {
-            server.pk: service_connections(server) for server in self.queryset.filter(pk__in=form.cleaned_data["pk"])
-        }
-        updated = super()._update_objects(form, request)
-        if self.queryset.filter(pk__in=[server.pk for server in updated]).count() != len(updated):
+    def post_save_operations(self, form, obj):
+        """Probe a changed connection of each saved Server inside the bulk transaction."""
+        super().post_save_operations(form, obj)
+        # NetBox checks the permission constraints only after every update; check each Server before its probe.
+        if not self.queryset.filter(pk=obj.pk).exists():
             raise PermissionsViolation
-        for server in updated:
-            validate_connection_change(server, before[server.pk])
-        return updated
+        validate_connection_change(obj, form.connections_before[obj.pk])
 
 
 class ServerBulkImportView(generic.BulkImportView):

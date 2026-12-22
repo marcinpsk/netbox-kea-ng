@@ -7,7 +7,7 @@ from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, TypeVar, cast
 
 from django import forms
-from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
+from django.core.exceptions import ValidationError
 from django.forms.renderers import BaseRenderer
 from django.utils.html import format_html
 from django.utils.safestring import SafeString
@@ -49,7 +49,7 @@ from .reservations import (
     reservation_identifier_choices,
     reservation_identifier_types,
 )
-from .server_connection import service_connections, validate_connection_change
+from .server_connection import ServiceConnections, service_connections, validate_connection_change
 from .subnet_catalogue import VerifiedSubnet
 from .utilities import MAX_PREFIX_INPUT_LENGTH, parse_delegated_prefixes
 
@@ -193,31 +193,24 @@ def _validate_ip(value: str, version: Family) -> str:
 
 
 class _ServerConnectionFormMixin:
-    """Check the effective connection after native local model validation."""
+    """Check the effective connection after native validation passes."""
 
-    def _post_clean(self):
+    def full_clean(self):
+        """Probe each new or changed connection when the form has no other error."""
         before = None if self.instance._state.adding else service_connections(self.instance)
-        super()._post_clean()
-        if not self.errors:
-            try:
-                validate_connection_change(self.instance, before)
-            except ValidationError as exc:
-                self._update_errors(exc)
-
-    def _update_errors(self, errors):
-        """Keep omitted CSV fields as labeled row errors on every supported NetBox release."""
-        if hasattr(errors, "error_dict"):
-            mapped = {}
-            for field, field_errors in errors.error_dict.items():
-                if field != NON_FIELD_ERRORS and field not in self.fields:
-                    label = self._meta.model._meta.get_field(field).verbose_name
-                    mapped.setdefault(NON_FIELD_ERRORS, []).extend(
-                        ValidationError(f"{label}: {message}") for error in field_errors for message in error.messages
-                    )
+        super().full_clean()
+        if not self.is_bound or self.errors:
+            return
+        try:
+            validate_connection_change(self.instance, before)
+        except ValidationError as exc:
+            for field, messages in exc.message_dict.items():
+                if field in self.fields:
+                    self.add_error(field, messages)
                 else:
-                    mapped.setdefault(field, []).extend(field_errors)
-            errors = ValidationError(mapped)
-        super()._update_errors(errors)
+                    # A CSV update can omit the family column, so report its error as a labeled row error.
+                    label = Server._meta.get_field(field).verbose_name
+                    self.add_error(None, [f"{label}: {message}" for message in messages])
 
 
 class ServerForm(_ServerConnectionFormMixin, NetBoxModelForm):
@@ -378,6 +371,15 @@ class ServerBulkEditForm(NetBoxModelBulkEditForm):
 
     model = Server
     nullable_fields: list[str] = []
+
+    #: The connection of each selected Server before the bulk edit, for ``ServerBulkEditView``.
+    connections_before: dict[int, ServiceConnections]
+
+    def clean(self):
+        """Capture the connection of each selected Server before NetBox changes it."""
+        super().clean()
+        self.connections_before = {server.pk: service_connections(server) for server in self.cleaned_data.get("pk", ())}
+        return self.cleaned_data
 
 
 class CSVDefaultedBooleanField(forms.BooleanField):
