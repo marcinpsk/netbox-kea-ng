@@ -92,15 +92,23 @@ def test_the_mapping_kind_lists_name_every_kind_of_mapping_kinds():
             "- merge and revert no longer",
             terms.values(),
         ),
-        ("docs/guide/branching.md", "- a delete of an imported", " - ", terms.values()),
-        ("docs/guide/branching.md", "dhcp import of that family then:", "delete or rename", terms.values()),
+        ("docs/guide/branching.md", "- a delete of an imported", "- kea data is live", terms.values()),
+        (
+            "docs/guide/branching.md",
+            "dhcp import of that family then:",
+            "what to do with a restored object:",
+            terms.values(),
+        ),
         ("docs/guide/dhcp-import.md", "keeps a dhcp import mapping from", ".", terms.values()),
         ("AGENTS.md", "applies each plan (`dhcp_plugin.apply_plan`).", "that the apply writes", terms.values()),
     )
     missing = {}
     for path, start, end, expected in passages:
         text = " ".join((REPOSITORY_ROOT / path).read_text().split()).lower()
-        passage = text.split(start, 1)[1].split(end, 1)[0]
+        assert start in text, (path, start)
+        after = text.split(start, 1)[1]
+        assert end in after, (path, end)
+        passage = after.split(end, 1)[0]
         missing[(path, start)] = []
         for term in expected:
             plural = "(?:es)?" if term == "client class" else "s?"
