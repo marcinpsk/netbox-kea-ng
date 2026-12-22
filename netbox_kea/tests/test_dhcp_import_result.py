@@ -1231,7 +1231,7 @@ class StaleRemovalTest(_ImportRunTestCase):
             prechange_data__kind="subnet",
             prechange_data__kea_subnet_id=42,
         )
-        # Native revert and squash group history by request (ADR 0008), so both deletions share one.
+        # The receiver of the target delete removes the mapping in the same request.
         self.assertEqual(mapping.request_id, target.request_id)
         self.assertEqual(mapping.prechange_data["object_id"], subnet.pk)
 

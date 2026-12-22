@@ -3256,14 +3256,14 @@ class DhcpPluginPDPoolImportTest(TestCase):
         responses = _sync_responses({6: self.conf}, {6: []})
         read_config = responses["config-get"]
 
-        def replay(body):
-            # Another writer, such as an ADR 0008 replay, confirms the mapping after the read started.
+        def confirm_during_the_read(body):
+            # Another writer confirms the mapping after the read started.
             KeaDhcpLink.objects.filter(server=self.server, kind="pd_pool").update(
                 confirmation=next_confirmation_number()
             )
             return read_config(body)
 
-        responses["config-get"] = replay
+        responses["config-get"] = confirm_during_the_read
         with stub_kea(responses):
             ((_family, summary),) = run_dhcp_plugin_import(self.server, DhcpImportTrigger.MANUAL)
 
