@@ -1715,7 +1715,26 @@ class DHCPOptionRowForm(forms.Form):
         return data
 
 
-DHCPOptionRowFormSet = forms.formset_factory(DHCPOptionRowForm, extra=1, can_delete=True)
+class DHCPOptionRowBaseFormSet(forms.BaseFormSet):
+    """The DHCP Option rows of an editor. A conflict that the change finds later becomes a formset error."""
+
+    refusal: str | None = None
+
+    def clean(self) -> None:
+        """Refuse the rows with the conflict that :meth:`refuse` recorded."""
+        super().clean()
+        if self.refusal is not None:
+            raise ValidationError(self.refusal)
+
+    def refuse(self, message: str) -> None:
+        """Show *message* as an error of the valid formset: the live configuration conflicts with the rows."""
+        self.refusal = message
+        self.full_clean()
+
+
+DHCPOptionRowFormSet = forms.formset_factory(
+    DHCPOptionRowForm, formset=DHCPOptionRowBaseFormSet, extra=1, can_delete=True
+)
 
 
 def option_rows(formset: forms.BaseFormSet) -> tuple[OptionRow, ...]:
