@@ -237,7 +237,8 @@ changes it in main. A replay takes a new number and does not restore the recorde
 before `config-get`, and the same number is the cutoff of the `pd-pool` phase. A mapping is a Stale DHCP Import
 Object candidate only when its number is lower than that cutoff. So a mapping that a replay writes while the import
 reads Kea stays, and no removal decision compares wall-clock times of two hosts. The per-Server import lock keeps two
-imports of one Server apart. The cutoff orders the other writers.
+imports of one Server apart. The cutoff orders the other writers. Since
+[ADR 0017](0017-dhcp-import-mappings-stay-in-main-and-the-plugin-uses-only-public-hooks.md), mappings stay in main, and no replay writes them.
 
 The migration gives each existing mapping the number 0. The sequence starts at 1, so 0 is lower than every cutoff,
 also the cutoff of a read that runs during the upgrade. A number taken by the migration would be higher than that

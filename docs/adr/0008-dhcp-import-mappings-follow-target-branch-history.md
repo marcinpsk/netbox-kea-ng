@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by ADR 0017
 date: 2026-10-03
 ---
 
@@ -9,6 +9,9 @@ SPDX-License-Identifier: Apache-2.0
 -->
 
 # DHCP Import Mappings follow their targets' branch history
+
+[ADR 0017](0017-dhcp-import-mappings-stay-in-main-and-the-plugin-uses-only-public-hooks.md) supersedes this decision:
+DHCP Import Mappings stay in main.
 
 Deleting an imported DHCP object through a branch can remove its main-only mapping, while revert restores
 the object without that mapping. We select branch-local DHCP Import Mappings that follow their targets
