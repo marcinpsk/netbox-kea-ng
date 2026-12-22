@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import ast
+import inspect
 from unittest.mock import patch
 
 from django.test import SimpleTestCase, TestCase, override_settings
@@ -46,12 +48,10 @@ class TestDatabaseName(SimpleTestCase):
 
 
 def test_prepopulation_runs_after_db_unblock_not_in_pytest_configure():
-    """Regression: the DB-touching ``_populate()`` must run in ``django_db_setup``
+    """Regression: the DB-touching resolver population must run in ``django_db_setup``
     (after ``django_db_blocker.unblock()``), not in ``pytest_configure`` where
     pytest-django blocks DB access (``RuntimeError: Database access not allowed``,
     so the bootstrap silently never ran)."""
-    import inspect
-
     from netbox_kea.tests import conftest as cf
 
     # The invariant is about DB access, not about the hook existing: pytest_configure
@@ -95,9 +95,19 @@ class TestPluginCacheHygiene(SimpleTestCase):
     def test_cleanup_is_autouse_so_no_test_base_has_to_opt_in(self):
         from netbox_kea.tests import conftest as cf
 
-        marker = cf._plugin_cache_hygiene._fixture_function_marker
-        self.assertTrue(marker.autouse, "the whole point is that no base has to opt in")
-        self.assertEqual(marker.scope, "function", "per-test cleanup, not per-class")
+        # pytest keeps the fixture options in private attributes, so read the decorator from the source.
+        (function,) = [
+            node
+            for node in ast.parse(inspect.getsource(cf)).body
+            if isinstance(node, ast.FunctionDef) and node.name == "_plugin_cache_hygiene"
+        ]
+        (decorator,) = function.decorator_list
+        self.assertIsInstance(decorator, ast.Call)
+        self.assertEqual(ast.unparse(decorator.func), "pytest.fixture")
+        options = {keyword.arg: ast.literal_eval(keyword.value) for keyword in decorator.keywords}
+        self.assertIs(options.pop("autouse", False), True, "the whole point is that no base has to opt in")
+        self.assertEqual(options.pop("scope", "function"), "function", "per-test cleanup, not per-class")
+        self.assertEqual(options, {})
 
     @override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
     def test_a_backend_without_delete_pattern_fails_loudly(self):

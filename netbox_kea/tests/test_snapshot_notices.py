@@ -224,7 +224,7 @@ class TestOneServerReadsSeveralSnapshots(_ViewTestBase):
         self.assertIn(shared, catalogue.lines)
         request = self._make_request()
         show_notices(request, catalogue, None, configuration)
-        shown = [(message.level, message.message) for message in request._messages]
+        shown = [(message.level, message.message) for message in get_messages(request)]
         self.assertEqual([text for _level, text in shown].count(shared), 1)
         self.assertIn((django_messages.ERROR, shared), shown)
         self.assertEqual(shown[-1], (django_messages.ERROR, HEADLINES["configuration"]))
