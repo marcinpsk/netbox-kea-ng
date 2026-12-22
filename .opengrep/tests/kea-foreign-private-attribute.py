@@ -1,12 +1,18 @@
 # SPDX-FileCopyrightText: 2026 Marcin Zieba <marcinpsk@gmail.com>
 # SPDX-License-Identifier: Apache-2.0
+import sys
+
 from django.db import models
+from django.urls import get_resolver
 from ipam.models import VRF, IPAddress
 from netbox_branching.merge_strategies.squash import SquashMergeStrategy
 from netbox_branching.models import Branch
 from netbox_branching.models import changes as native_changes
 
 from netbox_kea import forms
+from netbox_kea.tests import conftest
+from tests.ui import conftest as ui_conftest
+from utilities.testing import ViewTestCases
 
 from . import reservations
 
@@ -82,3 +88,45 @@ class Holder:
     def method(self):
         # ok: kea-foreign-private-attribute
         return self._value
+
+
+def test_shapes(request, response, fixture, storage):
+    # ruleid: kea-foreign-private-attribute
+    frame = sys._getframe()
+    # ruleid: kea-foreign-private-attribute
+    request._messages = storage
+    # ruleid: kea-foreign-private-attribute
+    shown = list(response.wsgi_request._messages)
+    # ruleid: kea-foreign-private-attribute
+    response._content = b"{}"
+    # ruleid: kea-foreign-private-attribute
+    get_resolver()._populate()
+    # ruleid: kea-foreign-private-attribute
+    marker = conftest._plugin_cache_hygiene._fixture_function_marker
+    # ruleid: kea-foreign-private-attribute
+    unwrap = getattr(fixture, "_get_wrapped_function", None)
+    # ok: kea-foreign-private-attribute
+    hygiene = conftest._plugin_cache_hygiene
+    # ok: kea-foreign-private-attribute
+    ui_conftest._delete_created_login_objects(request)
+    # ok: kea-foreign-private-attribute
+    own = getattr(fixture, "_own_helper", None)
+    return frame, shown, marker, unwrap, hygiene, own
+
+
+class ServerViewTestCase(ViewTestCases.PrimaryObjectViewTestCase):
+    def test_edit(self):
+        # ruleid: kea-foreign-private-attribute
+        server = self._get_queryset().first()
+        # ruleid: kea-foreign-private-attribute
+        return self._get_url("edit", server)
+
+    def test_teardown(self):
+        # ruleid: kea-foreign-private-attribute
+        for database in self._databases_names(include_mirrors=False):
+            # ruleid: kea-foreign-private-attribute
+            super()._fixture_teardown()
+
+    def test_own_helpers(self, response):
+        # ok: kea-foreign-private-attribute
+        return self._messages(response), self._content

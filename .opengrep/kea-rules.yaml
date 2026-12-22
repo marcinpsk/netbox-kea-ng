@@ -1644,23 +1644,24 @@ rules:
     languages: [python]
     severity: ERROR
     message: >-
-      Do not import a private name (a name that starts with one `_`) of another package in production code (ADR
-      0017). A release of netbox-branching, NetBox or Django can rename or remove it without notice, and an import
-      at startup then stops NetBox. Use a documented API: a public function, a signal or a hook. The rule sees
-      `from <module> import _x`, also inside parentheses and with `as`, and an import of a private module
-      (`import package._module`, `from package._module import name`), for each module outside `netbox_kea`.
-      Allowed: a dunder name such as `__version__` or `__future__`, and a private alias of a public name
-      (`import x as _y`). Limits: `getattr()`, `importlib`, the tests and the migrations are not seen. An
-      attribute read of a private name is the rule `kea-foreign-private-attribute`.
+      Do not import a private name (a name that starts with one `_`) of another package (ADR 0017), also in the
+      tests. A release of netbox-branching, NetBox, Django or a test tool can rename or remove it without notice,
+      and an import at startup then stops NetBox or the test run. Use a documented API: a public function, a
+      signal, a hook or a public type. The rule sees `from <module> import _x`, also inside parentheses and with
+      `as`, and an import of a private module (`import package._module`, `from package._module import name`),
+      for each module outside `netbox_kea` and the repository's own `tests` package. Allowed: a dunder name such
+      as `__version__` or `__future__`, and a private alias of a public name (`import x as _y`). Limits:
+      `getattr()`, `importlib` and the migrations are not seen. An attribute read of a private name is the rule
+      `kea-foreign-private-attribute`.
     metadata:
       category: maintainability
       confidence: HIGH
     paths:
       include:
         - "netbox_kea/**"
+        - "tests/**"
         - "kea-foreign-private-import.py"
       exclude:
-        - "**/tests/**"
         - "**/migrations/**"
     pattern-either:
       - patterns:
@@ -1669,7 +1670,7 @@ rules:
               - pattern: from $MODULE import $NAME as $ALIAS
           - metavariable-regex:
               metavariable: $MODULE
-              regex: ^(?!netbox_kea(\.|$))[A-Za-z_]\w*(\.\w+)*$
+              regex: ^(?!(netbox_kea|tests)(\.|$))[A-Za-z_]\w*(\.\w+)*$
           - metavariable-regex:
               metavariable: $NAME
               regex: ^_(?!_)
@@ -1681,70 +1682,93 @@ rules:
               - pattern: import $MODULE as $ALIAS
           - metavariable-regex:
               metavariable: $MODULE
-              regex: ^(?!netbox_kea(\.|$))(\w+\.)*_(?!_)\w*(\.\w+)*$
+              regex: ^(?!(netbox_kea|tests)(\.|$))(\w+\.)*_(?!_)\w*(\.\w+)*$
 
   - id: kea-foreign-private-attribute
     languages: [python]
     severity: ERROR
     message: >-
-      Do not read or write a private attribute (a name that starts with one `_`) of a module or class of another
-      package in production code (ADR 0017). An assignment patches the other package, and a read depends on code
-      that its next release can change. Use a documented API: a public function, a signal or a hook. The rule sees
-      `<name>._x` when `<name>` comes from an import of a module outside `netbox_kea` in the same file (`import m`,
-      `from m import name`, also with `as`); the module decides, not the alias. Allowed: `_meta`, `_base_manager`,
-      `_default_manager` and `_state`, which Django documents, and `_replace` and `_value_`, which Python documents.
-      A parameter or an assignment of the same name hides the import, so the rule skips its uses. Limits: a private
-      attribute of a local variable, a parameter, `self` or `super()` (for example a Django form or formset),
-      `getattr()`, the tests and the migrations are not seen, and a name that a `for`, `with` or `except` target
-      rebinds still counts as the import.
+      Do not read or write a private attribute (a name that starts with one `_`) of a module, class or object of
+      another package (ADR 0017), also in the tests. An assignment patches the other package, and a read depends
+      on code that its next release can change. Use a documented API: a public function, a signal, a hook, a
+      public attribute or a public setting. The rule sees `<name>._x` when `<name>` comes from an import of a
+      module outside `netbox_kea` and the repository's own `tests` package in the same file (`import m`,
+      `from m import name`, also with `as`); the module decides, not the alias. It also sees, on any receiver
+      but `self` and `cls`, and in `getattr()` with a literal name, the private names that the tests used:
+      `_messages` of a Django request, `_content` of a requests response, `_populate` of a URL resolver,
+      `_fixture_function_marker` and `_get_wrapped_function` of a pytest fixture. On any receiver, also `self`,
+      it sees the private methods of the Django and NetBox test cases: `_get_base_url`, `_get_url`,
+      `_get_queryset`, `_fixture_setup`, `_fixture_teardown` and `_databases_names`. Allowed: `_meta`,
+      `_base_manager`, `_default_manager` and `_state`, which Django documents, and `_replace` and `_value_`,
+      which Python documents. A parameter or an assignment of the same name hides the import, so the rule skips
+      its uses. Limits: another private attribute of a local variable, a parameter, `self` or `super()` (for
+      example a Django form or formset), `getattr()` with another name and the migrations are not seen, and a
+      name that a `for`, `with` or `except` target rebinds still counts as the import. An override of a private
+      method of a base class of another package is the test `test_foreign_private_overrides.py`.
     metadata:
       category: maintainability
       confidence: MEDIUM
     paths:
       include:
         - "netbox_kea/**"
+        - "tests/**"
         - "kea-foreign-private-attribute.py"
       exclude:
-        - "**/tests/**"
         - "**/migrations/**"
-    patterns:
-      - pattern-either:
-          - patterns:
-              - pattern-either:
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          from $MODULE import $OBJ
+                          ...
+                      - pattern-inside: |
+                          from $MODULE import $ORIGINAL as $OBJ
+                          ...
+                  - metavariable-regex:
+                      metavariable: $MODULE
+                      regex: ^(?!(netbox_kea|tests)(\.|$))[A-Za-z_]\w*(\.\w+)*$
+              - patterns:
                   - pattern-inside: |
-                      from $MODULE import $OBJ
+                      import $OBJ
                       ...
+                  - metavariable-regex:
+                      metavariable: $OBJ
+                      regex: ^(?!(netbox_kea|tests)(\.|$))[A-Za-z_]\w*(\.\w+)*$
+              - patterns:
                   - pattern-inside: |
-                      from $MODULE import $ORIGINAL as $OBJ
+                      import $MODULE as $OBJ
                       ...
-              - metavariable-regex:
-                  metavariable: $MODULE
-                  regex: ^(?!netbox_kea(\.|$))[A-Za-z_]\w*(\.\w+)*$
-          - patterns:
-              - pattern-inside: |
-                  import $OBJ
+                  - metavariable-regex:
+                      metavariable: $MODULE
+                      regex: ^(?!(netbox_kea|tests)(\.|$))[A-Za-z_]\w*(\.\w+)*$
+          - pattern: $OBJ.$NAME
+          # A parameter or a local name of the import name is another object.
+          - pattern-not-inside: |
+              def $FUNC(..., $OBJ, ...):
                   ...
-              - metavariable-regex:
-                  metavariable: $OBJ
-                  regex: ^(?!netbox_kea(\.|$))[A-Za-z_]\w*(\.\w+)*$
-          - patterns:
-              - pattern-inside: |
-                  import $MODULE as $OBJ
-                  ...
-              - metavariable-regex:
-                  metavariable: $MODULE
-                  regex: ^(?!netbox_kea(\.|$))[A-Za-z_]\w*(\.\w+)*$
-      - pattern: $OBJ.$NAME
-      # A parameter or a local name of the import name is another object.
-      - pattern-not-inside: |
-          def $FUNC(..., $OBJ, ...):
+          - pattern-not-inside: |
+              $OBJ = $VALUE
               ...
-      - pattern-not-inside: |
-          $OBJ = $VALUE
-          ...
-      - metavariable-regex:
-          metavariable: $NAME
-          regex: ^_(?!_|meta$|base_manager$|default_manager$|state$|replace$|value_$)
+          - metavariable-regex:
+              metavariable: $NAME
+              regex: ^_(?!_|meta$|base_manager$|default_manager$|state$|replace$|value_$)
+      # The private names of other packages that the tests used, on an object of any origin.
+      - patterns:
+          - pattern-either:
+              - pattern: $RECEIVER.$NAME
+              - pattern: getattr($RECEIVER, "$NAME", ...)
+          - pattern-not: self.$NAME
+          - pattern-not: cls.$NAME
+          - metavariable-regex:
+              metavariable: $NAME
+              regex: ^(_messages|_content|_populate|_fixture_function_marker|_get_wrapped_function)$
+      - patterns:
+          - pattern: $RECEIVER.$NAME
+          - metavariable-regex:
+              metavariable: $NAME
+              regex: ^(_get_base_url|_get_url|_get_queryset|_fixture_setup|_fixture_teardown|_databases_names)$
 
   - id: kea-server-permission-outside-server-scope
     languages: [python]
