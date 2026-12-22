@@ -153,9 +153,8 @@ the run does not record it, and the next run takes Options without a mapping aga
 Shared Networks, Subnets, Pools, delegated-prefix Pools and Reservations take them this way. A run that cannot read the
 Reservations does not reach them, so a later run that reads them maps their Options.
 A branch revert of a merged delete restores an object without its mapping (see [netbox-branching](branching.md)).
-When the run maps the restored object again, its new mapping takes the restored Options. When the object kept its
-mapping, the run takes the restored Options only while that mapping does not record its Options as mapped. Otherwise
-it writes a new Option, and the restored Option stays as an Option without a mapping.
+A new mapping of a parent takes its Options without a mapping once, when their dependencies resolve, as above. A
+restored Option that no mapping takes stays as an Option without a mapping.
 
 A mapping has no length limit. So a DHCP Option with many long client class names also has a mapping, and a run
 updates and removes it as any other DHCP Option.
