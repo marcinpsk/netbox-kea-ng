@@ -834,18 +834,6 @@ class TestMigrationState(TestCase):
 class _MigrationTestCase(TransactionTestCase):
     """Base for tests that move the netbox_kea schema and data between migrations."""
 
-    def _fixture_teardown(self):
-        """Flush cross-plugin foreign keys while preserving normal post-migrate setup."""
-        for database in self._databases_names(include_mirrors=False):
-            call_command(
-                "flush",
-                verbosity=0,
-                interactive=False,
-                database=database,
-                reset_sequences=False,
-                allow_cascade=True,
-            )
-
     def _migrate_to(self, name):
         """Move the netbox_kea schema to *name*, and back to the newest migration at cleanup."""
         from django.db import connection
