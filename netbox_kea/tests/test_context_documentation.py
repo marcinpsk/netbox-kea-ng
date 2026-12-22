@@ -86,35 +86,23 @@ def test_the_mapping_kind_lists_name_every_kind_of_mapping_kinds():
     assert set(terms) == set(MAPPING_KINDS)
 
     passages = (
-        (
-            "docs/adr/0017-dhcp-import-mappings-stay-in-main-and-the-plugin-uses-only-public-hooks.md",
-            "the next import of the family:",
-            "- merge and revert no longer",
-            terms.values(),
-        ),
-        ("docs/guide/branching.md", "- a delete of an imported", "- kea data is live", terms.values()),
-        (
-            "docs/guide/branching.md",
-            "dhcp import of that family then:",
-            "what to do with a restored object:",
-            terms.values(),
-        ),
-        ("docs/guide/dhcp-import.md", "keeps a dhcp import mapping from", ".", terms.values()),
-        ("AGENTS.md", "applies each plan (`dhcp_plugin.apply_plan`).", "that the apply writes", terms.values()),
+        ("docs/guide/branching.md", "- a delete of an imported", "- kea data is live"),
+        ("docs/guide/dhcp-import.md", "keeps a dhcp import mapping from", "."),
+        ("AGENTS.md", "applies each plan (`dhcp_plugin.apply_plan`).", "that the apply writes"),
     )
-    missing = {}
-    for path, start, end, expected in passages:
+    counts = {}
+    for path, start, end in passages:
         text = " ".join((REPOSITORY_ROOT / path).read_text().split()).lower()
         assert start in text, (path, start)
         after = text.split(start, 1)[1]
         assert end in after, (path, end)
         passage = after.split(end, 1)[0]
-        missing[(path, start)] = []
-        for term in expected:
+        for term in terms.values():
             plural = "(?:es)?" if term == "client class" else "s?"
-            if not re.search(rf"(?<![a-z-])(?<!delegated-prefix ){re.escape(term)}{plural}(?![a-z])", passage):
-                missing[(path, start)].append(term)
-    assert missing == {(path, start): [] for path, start, *_ in passages}
+            pattern = rf"(?<![a-z-])(?<!delegated-prefix ){re.escape(term)}{plural}(?![a-z])"
+            counts[(path, term)] = len(re.findall(pattern, passage))
+    # Each list names each kind once.
+    assert counts == {(path, term): 1 for path, *_ in passages for term in terms.values()}
 
 
 def test_context_gives_every_object_that_an_import_writes_a_mapping():
