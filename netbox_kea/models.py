@@ -8,7 +8,7 @@ from dataclasses import field as dataclass_field
 from functools import partial, reduce
 from operator import or_
 from pathlib import Path
-from typing import TypeVar, cast, get_args
+from typing import TYPE_CHECKING, TypeVar, cast, get_args
 
 from django.contrib.contenttypes.fields import GenericForeignKey
 from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
@@ -34,6 +34,9 @@ from .integrations.dhcp_import_report import (
 )
 from .kea import KeaClient
 from .leases import AllocationKind
+
+if TYPE_CHECKING:
+    from .server_connection import ServiceConnections
 
 
 @dataclass(frozen=True)
@@ -332,6 +335,16 @@ class Server(JobsMixin, NetBoxModel):
             write_guard=branching.bind(),
             on_write=partial(display_cache.rotate_after_write, self),
         )
+
+    #: The connections that ``snapshot()`` recorded before a change. The bulk edit probes each one that changed.
+    connections_before: "ServiceConnections"
+
+    def snapshot(self) -> None:
+        """Record the change log snapshot and the connections before the change."""
+        super().snapshot()
+        from .server_connection import service_connections  # server_connection imports this module.
+
+        self.connections_before = service_connections(self)
 
     def full_clean(self, exclude=None, validate_unique=True, validate_constraints=True) -> None:
         """Validate locally; report an error of an excluded field as a labeled non-field error, as Django documents."""

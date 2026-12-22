@@ -191,7 +191,7 @@ class ServerBulkEditView(generic.BulkEditView):
         # NetBox checks the permission constraints only after every update; check each Server before its probe.
         if not self.queryset.filter(pk=obj.pk).exists():
             raise PermissionsViolation
-        validate_connection_change(obj, form.connections_before[obj.pk])
+        validate_connection_change(obj, obj.connections_before)
 
 
 class ServerBulkImportView(generic.BulkImportView):

@@ -49,7 +49,7 @@ from .reservations import (
     reservation_identifier_choices,
     reservation_identifier_types,
 )
-from .server_connection import ServiceConnections, service_connections, validate_connection_change
+from .server_connection import service_connections, validate_connection_change
 from .subnet_catalogue import VerifiedSubnet
 from .utilities import MAX_PREFIX_INPUT_LENGTH, parse_delegated_prefixes
 
@@ -366,15 +366,6 @@ class ServerBulkEditForm(NetBoxModelBulkEditForm):
 
     model = Server
     nullable_fields: list[str] = []
-
-    #: The connection of each selected Server before the bulk edit, for ``ServerBulkEditView``.
-    connections_before: dict[int, ServiceConnections]
-
-    def clean(self):
-        """Capture the connection of each selected Server before NetBox changes it."""
-        super().clean()
-        self.connections_before = {server.pk: service_connections(server) for server in self.cleaned_data.get("pk", ())}
-        return self.cleaned_data
 
 
 class CSVDefaultedBooleanField(forms.BooleanField):

@@ -19,7 +19,7 @@ from ipam.models import VRF
 from rest_framework.test import APIClient
 from users.models import ObjectPermission
 
-from netbox_kea.forms import ServerForm
+from netbox_kea.forms import ServerBulkEditForm, ServerForm
 from netbox_kea.models import Server
 from netbox_kea.server_connection import service_connections
 
@@ -472,6 +472,28 @@ class ServerBulkConnectivityTest(_ViewTestBase):
         self.server.refresh_from_db()
         self.assertTrue(self.server.dhcp4)
         self.assertTrue(self.server.has_control_agent)
+
+    def test_a_change_after_form_validation_is_compared_with_the_updated_row(self):
+        original_clean = ServerBulkEditForm.clean
+
+        def clean_then_disable_dhcp6(form):
+            cleaned_data = original_clean(form)
+            # Another request disables DHCPv6 after this form is valid and before NetBox reloads the Server.
+            Server.objects.filter(pk=self.server.pk).update(dhcp6=False)
+            return cleaned_data
+
+        with (
+            patch.object(ServerBulkEditForm, "clean", autospec=True, side_effect=clean_then_disable_dhcp6),
+            stub_kea({"version-get": _VERSION_OK}) as kea,
+        ):
+            response = self.client.post(
+                reverse("plugins:netbox_kea:server_bulk_edit"),
+                {"pk": [self.server.pk], "dhcp6": "true", "_apply": True},
+            )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(kea.requests, [{"command": "version-get", "service": ["dhcp6"]}])
+        self.server.refresh_from_db()
+        self.assertTrue(self.server.dhcp6)
 
     def test_second_server_failure_rolls_back_the_batch_and_dispatches_no_events(self):
         second = _make_db_server(name="second-server")
