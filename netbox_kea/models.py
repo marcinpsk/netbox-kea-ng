@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar, cast, get_args
 
 from django.contrib.contenttypes.fields import GenericForeignKey
-from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
+from django.core.exceptions import NON_FIELD_ERRORS, FieldDoesNotExist, ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import connection, models
 from django.db.models.functions import MD5
@@ -368,7 +368,10 @@ class Server(JobsMixin, NetBoxModel):
         mapped: dict[str, list[ValidationError]] = {}
         for field, field_errors in error.error_dict.items():
             if field != NON_FIELD_ERRORS and field not in present:
-                label = cls._meta.get_field(field).verbose_name
+                try:
+                    label = cls._meta.get_field(field).verbose_name
+                except FieldDoesNotExist:  # a custom field, for example cf_owner
+                    label = field
                 mapped.setdefault(NON_FIELD_ERRORS, []).extend(
                     ValidationError(f"{label}: {message}") for item in field_errors for message in item.messages
                 )

@@ -14,7 +14,9 @@ from django.core.exceptions import ValidationError
 from django.db import models
 from django.test import TestCase, override_settings
 from django.urls import reverse
-from extras.models import Tag
+from extras.choices import CustomFieldTypeChoices
+from extras.models import CustomField, Tag
+from extras.validators import CustomValidator
 from ipam.models import VRF
 from rest_framework.test import APIClient
 from users.models import ObjectPermission
@@ -555,6 +557,14 @@ class ServerBulkConnectivityTest(_ViewTestBase):
             self.assertEqual(list(server.tags.all()), [tag])
 
 
+class _OwnerRequired(CustomValidator):
+    """Refuse a Server named production without an owner, on the custom field."""
+
+    def validate(self, instance, request):
+        if instance.name == "production" and not instance.custom_field_data.get("owner"):
+            self.fail("Owner required", field="cf_owner")
+
+
 class ServerImportConnectivityTest(_ViewTestBase):
     def test_csv_metadata_and_unchanged_connection_values_send_no_http(self):
         url = reverse("plugins:netbox_kea:server_bulk_import")
@@ -670,6 +680,21 @@ class ServerImportConnectivityTest(_ViewTestBase):
                 self.assertTrue(self.server.dhcp4)
                 self.assertFalse(self.server.dhcp6)
                 self.assertEqual(self.server.client_key_path, "")
+
+    @override_settings(CUSTOM_VALIDATORS={"netbox_kea.server": [_OwnerRequired()]})
+    def test_an_omitted_custom_field_error_is_a_labeled_row_error(self):
+        custom_field = CustomField.objects.create(name="owner", type=CustomFieldTypeChoices.TYPE_TEXT)
+        custom_field.object_types.set([ObjectType.objects.get_for_model(Server)])
+        csv = f"id,name\r\n{self.server.pk},production\r\n"
+        with stub_kea({"version-get": _VERSION_OK}) as kea:
+            response = self.client.post(
+                reverse("plugins:netbox_kea:server_bulk_import"), {"data": csv, "format": "csv", "csv_delimiter": ","}
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "cf_owner: Owner required")
+        self.assertEqual(kea.requests, [])
+        self.server.refresh_from_db()
+        self.assertNotEqual(self.server.name, "production")
 
     def test_a_local_error_of_a_blank_column_stays_on_its_field(self):
         self.server.dhcp6 = False
