@@ -3,8 +3,9 @@
 """No netbox_kea class, also in the tests, overrides a private method of a class of another package (ADR 0017).
 
 Limits: properties, nested classes, a class defined in a function, a wrapper that loses the qualified name of its
-method, a private attribute read through ``self``, a test module that skips at import, and the top-level ``tests``
-package (the unit run does not install all of its dependencies) are not seen.
+method, a private attribute read through ``self``, a test module that skips at import (the branching CI job scans
+``test_branching.py``), and the top-level ``tests`` package (the unit run does not install all of its dependencies) are
+not seen.
 """
 
 import importlib
@@ -15,6 +16,7 @@ from types import ModuleType
 
 import pytest
 from django import forms
+from django.apps import apps
 from django.test import SimpleTestCase
 
 import netbox_kea
@@ -77,6 +79,11 @@ class ForeignPrivateOverrideTest(SimpleTestCase):
 
     def test_no_class_overrides_a_private_method_of_another_package(self):
         self.assertEqual(_foreign_private_overrides(), [])
+
+    def test_the_branching_tests_are_scanned_with_netbox_branching(self):
+        if not apps.is_installed("netbox_branching"):
+            self.skipTest("test_branching.py skips at import without netbox-branching; the branching CI job scans it")
+        self.assertIn("netbox_kea.tests.test_branching", {module.__name__ for module in _modules()})
 
     def test_the_scan_includes_the_root_package_and_the_tests(self):
         scanned = [module.__name__ for module in _modules()]
