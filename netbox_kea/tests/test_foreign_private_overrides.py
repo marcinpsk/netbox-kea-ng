@@ -1,9 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Marcin Zieba <marcinpsk@gmail.com>
 # SPDX-License-Identifier: Apache-2.0
-"""No netbox_kea class overrides a private method of a class of another package (ADR 0017).
+"""No netbox_kea class, also in the tests, overrides a private method of a class of another package (ADR 0017).
 
-Limits: properties, nested classes, a wrapper that loses the qualified name of its method, and a private attribute
-read through ``self`` are not seen.
+Limits: properties, nested classes, a class defined in a function, a wrapper that loses the qualified name of its
+method, a private attribute read through ``self``, a test module that skips at import, and the top-level ``tests``
+package (the unit run does not install all of its dependencies) are not seen.
 """
 
 import importlib
@@ -12,6 +13,7 @@ import pkgutil
 from collections.abc import Iterator
 from types import ModuleType
 
+import pytest
 from django import forms
 from django.test import SimpleTestCase
 
@@ -23,11 +25,15 @@ def _ours(cls: type) -> bool:
 
 
 def _modules() -> Iterator[ModuleType]:
-    """Yield the root package and each module of it, without the tests and the migrations."""
+    """Yield the root package and each module of it, without the migrations and the test modules that skip."""
     yield netbox_kea
     for info in pkgutil.walk_packages(netbox_kea.__path__, "netbox_kea."):
-        if ".tests" not in info.name and ".migrations" not in info.name:
+        if ".migrations" in info.name:
+            continue
+        try:
             yield importlib.import_module(info.name)
+        except pytest.skip.Exception:
+            continue
 
 
 def _private_overrides(cls: type) -> set[str]:
@@ -72,8 +78,11 @@ class ForeignPrivateOverrideTest(SimpleTestCase):
     def test_no_class_overrides_a_private_method_of_another_package(self):
         self.assertEqual(_foreign_private_overrides(), [])
 
-    def test_the_scan_includes_the_root_package(self):
-        self.assertIn("netbox_kea", [module.__name__ for module in _modules()])
+    def test_the_scan_includes_the_root_package_and_the_tests(self):
+        scanned = [module.__name__ for module in _modules()]
+        for name in ("netbox_kea", "netbox_kea.views", "netbox_kea.tests.test_models"):
+            with self.subTest(module=name):
+                self.assertIn(name, scanned)
 
     def test_a_local_method_counts_only_before_the_foreign_base_in_the_mro(self):
         class LocalFirst(_LocalMixin, forms.Form):
