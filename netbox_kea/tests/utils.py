@@ -25,7 +25,7 @@ from django.urls import reverse
 from netaddr import IPNetwork
 from users.models import ObjectPermission
 
-from netbox_kea import dhcp_mapping_lifecycle, sync_run_result
+from netbox_kea import sync_run_result
 from netbox_kea.kea import KeaClient
 from netbox_kea.models import (
     DhcpIntegrationConfig,
@@ -101,21 +101,11 @@ class without_dhcp_plugin(TestContextDecorator):
     def enable(self) -> None:
         self.installed = apps.app_configs
         apps.app_configs = {label: config for label, config in self.installed.items() if label != "netbox_dhcp"}
-        _clear_registry_caches()
+        apps.clear_cache()
 
     def disable(self) -> None:
         apps.app_configs = self.installed
-        _clear_registry_caches()
-
-
-def _clear_registry_caches() -> None:
-    """Clear the app registry and the model sets that dhcp_mapping_lifecycle derives from it, and restore its guards."""
-    apps.clear_cache()
-    for value in vars(dhcp_mapping_lifecycle).values():
-        if hasattr(value, "cache_clear"):
-            value.cache_clear()
-    # apps.clear_cache() builds new managers without the mapping boundary querysets.
-    dhcp_mapping_lifecycle.ensure_boundaries()
+        apps.clear_cache()
 
 
 def with_kea_client_config(**values) -> SettingsRowOverride:
@@ -323,6 +313,46 @@ def linked_dhcp_targets(server):
         )
         for target, source in targets
     )
+
+
+@contextmanager
+def mac_deleted_before_commit(mac_address: str) -> Iterator[list]:
+    """Create a MAC address, and delete it in another session after the import saves a Reservation that uses it.
+
+    The import transaction then fails at its COMMIT on the deferred foreign key (SQLSTATE 23503). Yield the pks of
+    the Reservations that lost the MAC address. Use it in a ``TransactionTestCase`` only: a test transaction defers
+    the check to its own end.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    from dcim.models import MACAddress
+    from django.db import connections, transaction
+    from django.db.models.signals import post_save
+
+    host_reservation = apps.get_model("netbox_dhcp", "HostReservation")
+    mac = MACAddress.objects.create(mac_address=mac_address)
+    doomed: list[int] = []
+
+    def delete_in_another_session() -> None:
+        try:
+            with transaction.atomic():
+                MACAddress.objects.get(pk=mac.pk).delete()
+        finally:
+            connections.close_all()
+
+    def delete_the_referenced_mac(sender, instance, created, **kwargs) -> None:
+        if created and instance.hw_address_id == mac.pk and not doomed:
+            doomed.append(instance.pk)
+            worker.submit(delete_in_another_session).result(timeout=20)
+
+    with ThreadPoolExecutor(1) as worker:
+        post_save.connect(delete_the_referenced_mac, sender=host_reservation, weak=False)
+        try:
+            yield doomed
+        finally:
+            post_save.disconnect(delete_the_referenced_mac, sender=host_reservation)
+    if MACAddress.objects.filter(pk=mac.pk).exists():
+        raise AssertionError("The import saved no Reservation with the MAC address, so nothing deleted it.")
 
 
 _INT_PK_RE = re.compile(r"/servers/(\d+)/")

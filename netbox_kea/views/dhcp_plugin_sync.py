@@ -24,7 +24,6 @@ from netbox.views import generic
 from utilities.views import register_model_view
 
 from ..constants import Family
-from ..dhcp_mapping_lifecycle import ImportEventsNotDispatched, MetadataBusy
 from ..integrations import dhcp_plugin
 from ..integrations.dhcp_import import (
     FamilyRead,
@@ -378,22 +377,10 @@ class ServerDhcpPluginView(ServerAccessMixin, generic.ObjectView):
         refusal = dhcp_plugin.integration_refusal(instance)
         return {
             "integration_refusal": refusal,
-            "mapping_unavailable": _mapping_unavailable() if not refusal else None,
             "sync_refusal": _sync_refusal(self.access),
             **latest_run_context(request, instance),
             **sync_nav_context(request, instance, "dhcp_plugin", integration_runs=not refusal),
         }
-
-
-def _mapping_unavailable() -> str | None:
-    """Return why the active branch cannot read DHCP Import Mappings, or ``None`` when it can."""
-    from ..dhcp_mapping_lifecycle import MappingUnavailable, require_branch_mappings
-
-    try:
-        require_branch_mappings()
-    except MappingUnavailable as error:
-        return str(error)
-    return None
 
 
 @register_model_view(Server, "dhcp_plugin_drift")
@@ -411,7 +398,7 @@ class ServerDhcpPluginDriftView(ServerAccessMixin, generic.ObjectView):
 
     def get_extra_context(self, request, instance):
         """Return the drift of each enabled family, or why the card cannot read it."""
-        refusal = dhcp_plugin.integration_refusal(instance) or _mapping_unavailable()
+        refusal = dhcp_plugin.integration_refusal(instance)
         if refusal:
             return {"drift_refusal": refusal}
         return {"families": [family_drift(instance, family, request.user) for family in enabled_versions(instance)]}
@@ -475,10 +462,10 @@ class ServerDhcpPluginSyncNowView(ServerAccessMixin, View):
 
         try:
             results = run_dhcp_plugin_import(server, DhcpImportTrigger.MANUAL)
-        except (MetadataBusy, UnsupportedPluginVersion) as error:
+        except (dhcp_plugin.ImportRefused, UnsupportedPluginVersion) as error:
             messages.error(request, error.message)
             return redirect
-        except ImportEventsNotDispatched:
+        except dhcp_plugin.ImportEventsNotDispatched:
             logger.exception("The events of the DHCP-plugin import for server %s could not be dispatched", server.name)
             messages.error(
                 request,

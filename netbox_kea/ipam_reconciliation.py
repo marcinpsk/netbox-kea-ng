@@ -25,7 +25,6 @@ from netaddr import AddrFormatError, IPNetwork
 
 from . import event_scope, ip_parse, subnet_catalogue
 from .constants import IP_RANGE_MAX_SIZE, Family, IPNetworkValue, StaleCleanupMode
-from .dhcp_mapping_lifecycle import MetadataBusy
 from .integrations import dhcp_plugin
 from .ipam_marker import (
     Marker,
@@ -934,7 +933,7 @@ def _each_row(
         try:
             with event_scope.atomic():
                 outcome = work(row)
-        except (DatabaseError, _RowRefused, DuplicateNetBoxRowsError, MetadataBusy) as exc:
+        except (DatabaseError, _RowRefused, DuplicateNetBoxRowsError) as exc:
             report.fail_row(source, name(row), exc)
             continue
         yield row, outcome

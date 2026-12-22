@@ -15,11 +15,9 @@ import unittest
 from functools import partial
 
 from django.apps import apps
-from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
 from django.db import DatabaseError, connection, transaction
-from django.test import SimpleTestCase, TestCase, TransactionTestCase, tag
-from django.urls import reverse
+from django.test import TestCase, tag
 from django.utils import timezone
 
 from netbox_kea import server_configuration
@@ -49,7 +47,6 @@ from .utils import (
     refused_delete,
     take_reservation_name,
     with_sync_config,
-    without_dhcp_plugin,
 )
 
 DHCP_PLUGIN = "netbox_dhcp"
@@ -153,48 +150,6 @@ def _reservation_snapshot(conf: dict, version: Family, hosts: list[dict] | None 
         )
 
 
-class TestOptionalMetadataCoordination(TransactionTestCase):
-    def test_ordinary_tag_edit_and_contenttype_delete_do_not_acquire_the_mapping_lock(self):
-        from extras.models import Tag
-
-        from netbox_kea import branching
-        from netbox_kea.dhcp_mapping_lifecycle import METADATA_LOCK
-
-        if branching.installed() and apps.is_installed("netbox_dhcp"):
-            self.skipTest("This profile verifies ordinary behavior without both optional plugins")
-        self.client.force_login(get_user_model().objects.create_superuser("unbranched-metadata-admin"))
-        tag = Tag.objects.create(name="ordinary tag", slug="ordinary-tag")
-        stale = ContentType.objects.create(app_label="netbox_kea", model="obsolete_unbranched_mapping")
-        stale_pk = stale.pk
-        holder = connection.Database.connect(**connection.get_connection_params())
-        try:
-            with holder.cursor() as cursor:
-                cursor.execute("SELECT pg_advisory_lock(%s, %s)", METADATA_LOCK)
-            with transaction.atomic():
-                with connection.cursor() as cursor:
-                    cursor.execute("SELECT pg_try_advisory_xact_lock(%s, %s)", METADATA_LOCK)
-                    self.assertFalse(cursor.fetchone()[0], "The independent writer did not hold the mapping lock")
-                response = self.client.post(
-                    reverse("extras:tag_edit", args=[tag.pk]),
-                    {
-                        "name": tag.name,
-                        "slug": tag.slug,
-                        "color": "112233",
-                        "weight": 0,
-                        "description": "ordinary edit",
-                    },
-                    follow=True,
-                )
-                self.assertEqual(response.status_code, 200)
-                tag.refresh_from_db()
-                self.assertEqual(tag.description, "ordinary edit")
-                stale.delete()
-            self.assertFalse(ContentType.objects.filter(pk=stale_pk).exists())
-        finally:
-            holder.close()
-
-
-@tag("dhcp_plugin")
 class DhcpPluginAdapterTest(TestCase):
     """Importing a Kea config into netbox_dhcp via the guarded adapter."""
 
@@ -4561,24 +4516,3 @@ class SkippedReservationCompletenessTest(TestCase):
             summary.warnings,
         )
         self.assertNotIn("host_cmds", " ".join(_summary_problems(summary)))
-
-
-class WithoutDhcpPluginCachesTest(SimpleTestCase):
-    """The decorator must not leave a model set derived without netbox_dhcp to the next test on the worker."""
-
-    @classmethod
-    def setUpClass(cls):
-        if not apps.is_installed(DHCP_PLUGIN):
-            raise unittest.SkipTest(f"{DHCP_PLUGIN} not installed")
-        super().setUpClass()
-
-    def test_the_derived_model_sets_follow_the_registry_in_and_out_of_the_decorator(self):
-        from netbox_kea.dhcp_mapping_lifecycle import protected_models
-        from netbox_kea.models import KeaDhcpLink
-
-        installed = protected_models()
-        with without_dhcp_plugin():
-            self.assertEqual(protected_models(), (KeaDhcpLink,))
-
-        self.assertEqual(protected_models(), installed)
-        self.assertIn(DHCP_PLUGIN, {model._meta.app_label for model in installed})

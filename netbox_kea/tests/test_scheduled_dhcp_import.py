@@ -16,7 +16,7 @@ from django.test import TestCase, TransactionTestCase, override_settings
 from ipam.models import IPAddress
 
 from netbox_kea import event_scope
-from netbox_kea.dhcp_mapping_lifecycle import METADATA_LOCK, ImportEventsNotDispatched
+from netbox_kea.integrations.dhcp_plugin import ImportEventsNotDispatched
 from netbox_kea.ipam_reconciliation import SyncReport
 from netbox_kea.jobs import KeaIpamSyncJob
 from netbox_kea.models import (
@@ -38,6 +38,7 @@ from .utils import (
     User,
     _make_db_server,
     imported_dhcp_server,
+    mac_deleted_before_commit,
     run_results,
     stored_job,
     with_dhcp_integration_config,
@@ -490,25 +491,6 @@ class ScheduledImportTest(_ScheduledImportTestCase):
         self.assertTrue(any(re.search(r"DHCPv6: .* failed=[1-9]", line) for line in lines), lines)
         self.assertEqual(lines[-1], "Scheduled DHCP Import complete: servers=1 failed=1")
 
-    def test_a_mapping_lock_refusal_after_the_reads_fails_the_server_and_the_job(self):
-        server = _server("mapping-busy")
-        holder = _new_session()
-        try:
-            with holder.cursor() as cursor:
-                cursor.execute("SELECT pg_advisory_lock(%s, %s)", METADATA_LOCK)
-            job = self._run_failed(_kea())
-        finally:
-            holder.close()
-
-        run = DhcpImportRun.objects.get(server=server)
-        self.assertEqual(
-            set(run.entries.values_list("kind", "outcome", "reason", "kea_path")),
-            {("server", "skipped", "write_failed", "Dhcp4")},
-        )
-        lines = _scheduled_lines(job)
-        self.assertTrue(any(line.startswith("Scheduled DHCP Import of Server mapping-busy failed: ") for line in lines))
-        self.assertEqual(lines[-1], "Scheduled DHCP Import complete: servers=1 failed=1")
-
     def test_an_unsupported_plugin_version_is_logged_and_fails_the_job(self):
         _server("old-plugin")
 
@@ -583,6 +565,39 @@ class ScheduledImportStaleCleanupTest(_ScheduledImportTestCase):
         ip = IPAddress.objects.get(address__net_host="10.81.0.12")
         self.assertEqual(ip.status, "deprecated")
         self.assertTrue(IPAMOwnershipLink.objects.filter(ip_address=ip).exists())
+
+
+class ScheduledImportRefusalTest(TransactionTestCase):
+    """A family that its COMMIT refuses fails the Server and the job, and the run stores its result."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not apps.is_installed(DHCP_PLUGIN):
+            raise unittest.SkipTest(f"{DHCP_PLUGIN} not installed")
+        super().setUpClass()
+
+    @with_dhcp_integration_config(scheduled_import_enabled=True)
+    def test_a_refusal_after_the_reads_fails_the_server_and_the_job(self):
+        server = _server("commit-refused")
+        mac = "02:00:00:00:00:51"
+        responses = _sync_responses({4: {"subnet4": []}}, {4: [{"subnet-id": 0, "hw-address": mac}]})
+
+        job = _make_job()
+        with mac_deleted_before_commit(mac), stub_kea(responses), self.assertRaises(JobFailed):
+            KeaIpamSyncJob(job).run()
+
+        run = DhcpImportRun.objects.get(server=server)
+        self.assertEqual(
+            set(run.entries.values_list("kind", "outcome", "reason", "kea_path")),
+            {("server", "skipped", "write_failed", "Dhcp4")},
+        )
+        lines = _scheduled_lines(job)
+        self.assertIn(
+            "Scheduled DHCP Import of Server commit-refused failed: The DHCPv4 import referenced an object that no "
+            "longer exists. Nothing changed for DHCPv4. Run the import again.",
+            lines,
+        )
+        self.assertEqual(lines[-1], "Scheduled DHCP Import complete: servers=1 failed=1")
 
 
 @unittest.skipUnless(NESTED_TRACKING, "Units need the nestable event_tracking of NetBox 4.6.9")

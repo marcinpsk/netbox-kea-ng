@@ -3,10 +3,10 @@
 """The DHCP Import Mapping store: every read and write of ``KeaDhcpLink`` that the DHCP Import makes.
 
 A mapping ties a Kea source (:class:`.dhcp_import_plan.MappingSource`) to the DHCP plugin row that the import wrote
-for it. :func:`mapped_target` finds the row, and :func:`observe_mapping` records and confirms the mapping inside the
-``metadata_scope()`` of :mod:`netbox_kea.dhcp_mapping_lifecycle`, which keeps the ADR 0008 coordination with native
-branching. The OpenGrep rule ``kea-dhcp-mapping-query-outside-store`` refuses a ``KeaDhcpLink`` query in the other
-modules of the import.
+for it. :func:`mapped_target` finds the row, and :func:`observe_mapping` records and confirms the mapping. Mappings stay
+in main (ADR 0017): a delete of a target in main deletes its mappings, and a delete in a branch leaves them. The
+OpenGrep rule ``kea-dhcp-mapping-query-outside-store`` refuses a ``KeaDhcpLink`` query in the other modules of the
+import.
 
 * Each imported Shared Network, Subnet, Pool, delegated-prefix Pool, Reservation, client class, custom Option
   Definition and DHCP Option has a DHCP Import Mapping (:class:`netbox_kea.models.KeaDhcpLink`) to its Kea source, and
@@ -21,13 +21,14 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
+from django.apps import apps
+from django.db import DEFAULT_DB_ALIAS
 from django.db.models.signals import post_delete
 
-from ..dhcp_mapping_lifecycle import metadata_scope, target_models
-from ..models import KeaDhcpLink, exact_source, mapping_identity, next_confirmation_number
+from ..models import MAPPING_KINDS, KeaDhcpLink, exact_source, mapping_identity, next_confirmation_number
 from .dhcp_import_plan import MappingSource, mapped_kinds
 from .dhcp_import_report import Kind
-from .dhcp_plugin_capabilities import plugin_model
+from .dhcp_plugin_capabilities import PLUGIN_APP_LABEL, plugin_model
 
 if TYPE_CHECKING:
     from django.db.models import QuerySet
@@ -62,25 +63,24 @@ def observe_mapping(server, family: int, target, source: MappingSource):
         "object_type": ContentType.objects.get_for_model(target),
         "object_id": target.pk,
     }
-    with metadata_scope():
-        mapping = _source_mapping(server, family, source).first()
-        desired = KeaDhcpLink(**association, confirmation=next_confirmation_number())
-        if mapping is None:
-            desired.save()
-            return desired
-        if mapping_identity(mapping) == mapping_identity(desired):
-            mapping.confirmation = desired.confirmation
-            KeaDhcpLink.objects.filter(pk=mapping.pk).update(confirmation=mapping.confirmation)
-            return mapping
-        mapping.snapshot()
-        if (mapping.object_type_id, mapping.object_id) != (desired.object_type_id, desired.object_id):
-            # The new target has not adopted its Options yet.
-            mapping.options_mapped = False
-        for name, value in association.items():
-            setattr(mapping, name, value)
+    mapping = _source_mapping(server, family, source).first()
+    desired = KeaDhcpLink(**association, confirmation=next_confirmation_number())
+    if mapping is None:
+        desired.save()
+        return desired
+    if mapping_identity(mapping) == mapping_identity(desired):
         mapping.confirmation = desired.confirmation
-        mapping.save()
+        KeaDhcpLink.objects.filter(pk=mapping.pk).update(confirmation=mapping.confirmation)
         return mapping
+    mapping.snapshot()
+    if (mapping.object_type_id, mapping.object_id) != (desired.object_type_id, desired.object_id):
+        # The new target has not adopted its Options yet.
+        mapping.options_mapped = False
+    for name, value in association.items():
+        setattr(mapping, name, value)
+    mapping.confirmation = desired.confirmation
+    mapping.save()
+    return mapping
 
 
 def options_mapped(server, family: int, source: MappingSource) -> bool:
@@ -93,9 +93,15 @@ def mark_options_mapped(server, family: int, source: MappingSource) -> None:
     _source_mapping(server, family, source).filter(options_mapped=False).update(options_mapped=True)
 
 
+def target_models() -> tuple:
+    """Return the model of each DHCP Import Mapping kind, or none when the DHCP plugin is not installed."""
+    if not apps.is_installed(PLUGIN_APP_LABEL):
+        return ()
+    return tuple(plugin_model(name) for name, _ in MAPPING_KINDS.values())
+
+
 def register_link_cleanup() -> None:
-    """Remove mappings in the same database as a deleted supported DHCP target."""
-    # Without the DHCP plugin there are no target models.
+    """Delete the mappings of a DHCP target that a delete in main removes."""
     for model in target_models():
         post_delete.connect(
             _delete_target_links,
@@ -107,8 +113,11 @@ def register_link_cleanup() -> None:
 def _delete_target_links(sender, instance, using: str, **kwargs) -> None:
     from django.contrib.contenttypes.models import ContentType
 
-    content_type = ContentType.objects.db_manager(using).get_for_model(sender)
-    KeaDhcpLink.objects.using(using).filter(object_type_id=content_type.pk, object_id=instance.pk).delete()
+    # A delete in a branch leaves main's mapping; a merge replays the delete in main.
+    if using != DEFAULT_DB_ALIAS:
+        return
+    content_type = ContentType.objects.get_for_model(sender)
+    KeaDhcpLink.objects.filter(object_type_id=content_type.pk, object_id=instance.pk).delete()
 
 
 def unlinked(base: QuerySet) -> QuerySet:

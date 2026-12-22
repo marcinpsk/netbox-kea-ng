@@ -87,12 +87,13 @@ def test_the_mapping_kind_lists_name_every_kind_of_mapping_kinds():
 
     passages = (
         (
-            "docs/adr/0008-dhcp-import-mappings-follow-target-branch-history.md",
-            "follow their targets",
-            ")",
+            "docs/adr/0017-dhcp-import-mappings-stay-in-main-and-the-plugin-uses-only-public-hooks.md",
+            "the next import of the family:",
+            "- merge and revert no longer",
             terms.values(),
         ),
-        ("docs/guide/branching.md", "- dhcp import mappings follow", " - ", terms.values()),
+        ("docs/guide/branching.md", "- a delete of an imported", " - ", terms.values()),
+        ("docs/guide/branching.md", "dhcp import of that family then:", "delete or rename", terms.values()),
         ("docs/guide/dhcp-import.md", "keeps a dhcp import mapping from", ".", terms.values()),
         ("AGENTS.md", "applies each plan (`dhcp_plugin.apply_plan`).", "that the apply writes", terms.values()),
     )

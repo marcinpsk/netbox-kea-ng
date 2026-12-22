@@ -160,27 +160,26 @@ uv run python scripts/check_docs_media.py site docs/guide/assets
   `test_pytest_configuration.py` fails when one is missing.
 - **Branching job**: the unit-test NetBox release with the netbox-branching and netbox-plugin-dhcp releases
   in `.github/requirements-branching.txt` and `.github/requirements-dhcp.txt`. Dependabot updates both pins.
-  It runs `test_branching.py` and `test_dhcp_mapping_recovery.py` with
-  `NETBOX_KEA_REQUIRE_BRANCHING=1`, so these modules fail
+  It runs `test_branching.py` with `NETBOX_KEA_REQUIRE_BRANCHING=1`, so the module fails
   instead of skipping when netbox-branching is absent. `netbox_kea/branching.py` is the only
-  module that imports `netbox_branching` (ADR 0007; design record #175).
+  module that imports `netbox_branching` (ADR 0007; design record #175). It uses only the documented plugin API of
+  netbox-branching, and no module reads a private name of another package or patches its code (ADR 0017; OpenGrep
+  `kea-foreign-private-import` and `kea-foreign-private-attribute`).
   Every migration sets `fake_on_branch`; guard 4 in `test_branching.py` checks the value.
   `BranchRefusalMiddleware` in `branching.py` refuses every unsafe request to a netbox_kea URL
   callback in a branch, or with an unusable branch selection. Below the middleware, `KeaClient.command()`
   refuses a `write` member of `KeaCommand` with `BranchActive` (`Server.get_client()` binds the client
   to the active branch, also in a worker thread), `pre_save` and `pre_delete` receivers in
-  `branching.py` refuse a save or a delete of every netbox_kea row except `KeaDhcpLink`, and `KeaIpamSyncJob` fails before
+  `branching.py` refuse a save or a delete of every netbox_kea row, and `KeaIpamSyncJob` fails before
   any read. Guard 1 in `test_branching.py`
   sends GET, HEAD, OPTIONS, POST, PUT, PATCH and DELETE to every netbox_kea URL in a provisioned
   branch, API action routes included; a new route with a parameter the guard cannot build fails
   by name, so teach `_route_arguments` the object. A route with a `family` parameter is checked
   once for each family.
-  DHCP Import Mappings follow their imported target (one netbox_dhcp model for each kind in
-  `MAPPING_KINDS`, `models.py`) through native squash merge and revert. `dhcp_mapping_lifecycle.py` owns their history and writer boundaries.
-  Before changing mapping writes, target deletion or branch replay, read ADR 0008 and
-  design record #169 for the recovery contract and lock order.
-  Read design record #168 before changing which writes, deletions or
-  imports take the mapping lock, or how a lock error maps to a refusal.
+  DHCP Import Mappings stay in main like every plugin row (ADR 0017). A delete of an imported target (one
+  netbox_dhcp model for each kind in `MAPPING_KINDS`, `models.py`) in main deletes its mappings; in a branch it
+  leaves them, and the merge deletes them in main. A revert of that merge restores the target without its mapping.
+  `RevertedTargetImportTest` in `test_branching.py` pins what the next import does for each kind.
 - **Compatibility matrix**: runs the integration suite (`test_setup.sh`) against
   NetBox v4.3 (floor), v4.7 (ceiling), and the dev snapshot (allowed to fail).
 - **Branching browser job**: the integration steps on the netbox-branching variant of the

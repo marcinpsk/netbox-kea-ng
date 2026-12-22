@@ -375,9 +375,9 @@ def stale_judgment(server, plan: FamilyPlan, observed: Mapping[Kind, KindObserva
     """Judge each mapped row of the family of *plan* against the read that *observed* gives. It writes nothing.
 
     A mapping confirmed with a number at or above the cutoff of the plan belongs to a newer read, so it is never stale
-    here. The import lock keeps two runs of one Server apart; the cutoff covers the other writers, such as an ADR 0008
-    merge or revert replay in main. A plan without a cutoff can judge no unobserved mapping. :func:`_removal_set` then
-    finds the stale rows whose deletion removes or changes no kept row, and no mapped Option that the run keeps.
+    here. The import lock keeps two runs of one Server apart; the cutoff covers any other writer. A plan without a
+    cutoff can judge no unobserved mapping. :func:`_removal_set` then finds the stale rows whose deletion removes or
+    changes no kept row, and no mapped Option that the run keeps.
     """
     family = plan.family
     judged: dict[Kind, dict[MappingSource, Any]] = {kind: {} for kind in mapped_kinds(family)}
