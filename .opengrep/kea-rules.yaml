@@ -1693,8 +1693,10 @@ rules:
       `<name>._x` when `<name>` comes from an import of a module outside `netbox_kea` in the same file (`import m`,
       `from m import name`, also with `as`); the module decides, not the alias. Allowed: `_meta`, `_base_manager`,
       `_default_manager` and `_state`, which Django documents, and `_replace` and `_value_`, which Python documents.
-      Limits: a private attribute of a local variable, a parameter, `self` or `super()` (for example a Django form
-      or formset), `getattr()`, the tests and the migrations are not seen.
+      A parameter or an assignment of the same name hides the import, so the rule skips its uses. Limits: a private
+      attribute of a local variable, a parameter, `self` or `super()` (for example a Django form or formset),
+      `getattr()`, the tests and the migrations are not seen, and a name that a `for`, `with` or `except` target
+      rebinds still counts as the import.
     metadata:
       category: maintainability
       confidence: MEDIUM
@@ -1733,6 +1735,13 @@ rules:
                   metavariable: $MODULE
                   regex: ^(?!netbox_kea(\.|$))[A-Za-z_]\w*(\.\w+)*$
       - pattern: $OBJ.$NAME
+      # A parameter or a local name of the import name is another object.
+      - pattern-not-inside: |
+          def $FUNC(..., $OBJ, ...):
+              ...
+      - pattern-not-inside: |
+          $OBJ = $VALUE
+          ...
       - metavariable-regex:
           metavariable: $NAME
           regex: ^_(?!_|meta$|base_manager$|default_manager$|state$|replace$|value_$)

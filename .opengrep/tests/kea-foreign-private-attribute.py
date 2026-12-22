@@ -47,6 +47,17 @@ def aliased_imports():
     return total, form
 
 
+def shadowed_by_a_parameter(models):
+    # ok: kea-foreign-private-attribute
+    return models._private_helper
+
+
+def shadowed_by_a_local_name(load):
+    models = load()
+    # ok: kea-foreign-private-attribute
+    return models._private_helper
+
+
 def allowed(model, row, instance):
     # ok: kea-foreign-private-attribute
     label = IPAddress._meta.label
