@@ -744,13 +744,13 @@ class ApplyLockRefusalTest(_ImportRunTestCase):
         self.assertFalse(KeaDhcpLink.objects.filter(server=self.server).exists())
 
 
-def _waiting_for(key: tuple[int, int]) -> bool:
-    """Return whether a session waits for the two-key advisory lock *key*."""
+def _waiting_for(key: tuple[int, int], pid: int) -> bool:
+    """Return whether the session of backend *pid* waits for the two-key advisory lock *key*."""
     with connection.cursor() as cursor:
         cursor.execute(
-            "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted "
+            "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND pid = %s "
             "AND classid = %s::oid AND objid = %s::oid AND objsubid = 2)",
-            [key[0] & 0xFFFFFFFF, key[1] & 0xFFFFFFFF],
+            [pid, key[0] & 0xFFFFFFFF, key[1] & 0xFFFFFFFF],
         )
         return cursor.fetchone()[0]
 
@@ -798,16 +798,25 @@ class ImportLockWaitTest(TransactionTestCase):
         from netbox_kea.integrations.dhcp_plugin import APPLY_LOCK
 
         results: list = []
+        pids: list[int] = []
+
+        def run() -> None:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_backend_pid()")
+                pids.append(cursor.fetchone()[0])
+            results.append(self._import(_stale_config(), _stale_hosts()))
+
         holder = _new_session()
         try:
             with holder.cursor() as cursor:
                 cursor.execute("SELECT pg_advisory_lock(%s, %s)", APPLY_LOCK)
-            worker = threading.Thread(target=lambda: results.append(self._import(_stale_config(), _stale_hosts())))
+            worker = threading.Thread(target=run)
             worker.start()
             deadline = timezone.now() + timedelta(seconds=20)
-            while worker.is_alive() and not _waiting_for(APPLY_LOCK) and timezone.now() < deadline:
+            # The worker's own backend, so a waiter of another test database cannot pass the check.
+            while worker.is_alive() and not (pids and _waiting_for(APPLY_LOCK, pids[0])) and timezone.now() < deadline:
                 threading.Event().wait(0.05)
-            waited = _waiting_for(APPLY_LOCK)
+            waited = bool(pids) and _waiting_for(APPLY_LOCK, pids[0])
         finally:
             holder.close()
         worker.join(timeout=60)
@@ -832,30 +841,58 @@ class ImportLockWaitTest(TransactionTestCase):
         self.assertTrue(locked, "A delete in another session did not wait for the confirmed target")
         self.assertFalse(_refused_lock(table, dhcp_server.pk, "UPDATE"))
 
-    def test_a_mapping_of_a_target_that_another_session_deleted_is_refused(self):
-        from netbox_kea.integrations.dhcp_import_mappings import observe_mapping
-        from netbox_kea.integrations.dhcp_import_plan import ServerKey
+    def test_a_row_that_another_session_deletes_during_the_import_refuses_the_family(self):
+        from netbox_kea.integrations.dhcp_import import run_dhcp_plugin_import
         from netbox_kea.integrations.dhcp_import_summary import ImportRefused
 
-        dhcp_server = apps.get_model(DHCP_PLUGIN, "DHCPServer").objects.create(name="deleted target")
-        other = _new_session()
-        try:
-            with other.cursor() as cursor:
-                table = dhcp_server._meta.db_table
-                cursor.execute(f'DELETE FROM "{table}" WHERE id = %s', [dhcp_server.pk])  # noqa: S608
-            other.commit()
-        finally:
-            other.close()
+        config = _stale_config()
+        self._import(config, _stale_hosts())
+        client_class = KeaDhcpLink.objects.get(server=self.server, kind="client_class").sys4_object
+        table = client_class._meta.db_table
+        # Written before the client class, so the refusal must roll it back.
+        config[4]["option-def"].append({"name": "site-zone", "code": 242, "type": "uint8", "space": "dhcp4"})
+        errors: list[BaseException] = []
 
-        with self.assertRaises(ImportRefused) as refused, transaction.atomic():
-            observe_mapping(self.server, 4, dhcp_server, ServerKey().source)
+        def delete_in_another_session() -> None:
+            try:
+                with transaction.atomic():
+                    type(client_class).objects.get(pk=client_class.pk).delete()
+            except BaseException as error:  # noqa: BLE001 (the test thread reports it)
+                errors.append(error)
+            finally:
+                connections.close_all()
 
+        def delete_after_the_lookup(execute, sql, params, many, context):
+            result = execute(sql, params, many, context)
+            if not deleted and f'FROM "{table}"' in sql and client_class.pk in (params or ()):
+                deleted.append(True)
+                # The unchanged class is read and not saved, so only observe_mapping() can see that it is gone.
+                worker = threading.Thread(target=delete_in_another_session)
+                worker.start()
+                worker.join(timeout=20)
+            return result
+
+        deleted: list[bool] = []
+        with (
+            connection.execute_wrapper(delete_after_the_lookup),
+            stub_kea(_sync_responses(config, _stale_hosts())),
+            self.assertRaises(ImportRefused) as refused,
+        ):
+            run_dhcp_plugin_import(self.server, DhcpImportTrigger.MANUAL)
+
+        self.assertEqual((deleted, errors), ([True], []))
         self.assertEqual(
             refused.exception.message,
             "Another transaction deleted a DHCP plugin row that the import writes. Nothing changed for DHCPv4. "
             "Retry this operation.",
         )
-        self.assertFalse(KeaDhcpLink.objects.exists())
+        definitions = apps.get_model(DHCP_PLUGIN, "OptionDefinition").objects.filter(standard=False)
+        self.assertEqual(sorted(definitions.values_list("code", flat=True)), [241])
+        self.assertFalse(type(client_class).objects.filter(pk=client_class.pk).exists())
+        self.assertFalse(KeaDhcpLink.objects.filter(object_id=client_class.pk, kind="client_class").exists())
+        latest = DhcpImportRun.objects.filter(server=self.server)[0]
+        self.assertIn(("server", "skipped", "write_failed", "Dhcp4"), _entries(latest))
+        self.assertIn("stopped", DhcpImportEntry.objects.get(run=latest, kind="server", reason="write_failed").detail)
 
     def test_the_removal_plan_reads_the_children_of_a_stale_subnet_under_its_row_lock(self):
         config = _stale_config()
