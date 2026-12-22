@@ -99,7 +99,7 @@ def test_the_mapping_kind_lists_name_every_kind_of_mapping_kinds():
         passage = after.split(end, 1)[0]
         for term in terms.values():
             plural = "(?:es)?" if term == "client class" else "s?"
-            pattern = rf"(?<![a-z-])(?<!delegated-prefix ){re.escape(term)}{plural}(?![a-z])"
+            pattern = rf"(?<![a-z-])(?<!delegated-prefix ){re.escape(term)}{plural}(?![a-z])(?! definition)"
             counts[(path, term)] = len(re.findall(pattern, passage))
     # Each list names each kind once.
     assert counts == {(path, term): 1 for path, *_ in passages for term in terms.values()}

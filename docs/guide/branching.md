@@ -43,7 +43,7 @@ release in `.github/requirements-branching.txt`. List `netbox_branching` last in
 DHCP Import of that family then maps the restored object again, refuses it, fails the whole family, or writes a
 second object next to it. Which one depends on the kind of the object, and on whether its name or its Subnet ID
 collides with a row that the import writes. The tests of netbox-kea pin the current outcome of each kind
-(`RevertedTargetImportTest`).
+that netbox-plugin-dhcp 0.2.0 holds (`RevertedTargetImportTest`); that plugin holds no Kea Shared Network.
 
 Before the next import, review each restored DHCP object: delete it, or free the names and the Subnet ID that
 collide. Rename only the named rows that collide, and give a colliding Subnet another Subnet ID. The design and its
