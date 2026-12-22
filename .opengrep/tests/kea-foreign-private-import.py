@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: 2026 Marcin Zieba <marcinpsk@gmail.com>
+# SPDX-License-Identifier: Apache-2.0
+# ruleid: kea-foreign-private-import
+from netbox_branching.utilities import _get_tracked_branch_aliases
+# ruleid: kea-foreign-private-import
+from core.signals import _signals_received
+# ruleid: kea-foreign-private-import
+from netbox_branching.models.changes import _restore_changelog_timestamps as restore
+# ruleid: kea-foreign-private-import
+from django.forms.models import (
+    ModelForm,
+    _get_foreign_key,
+)
+# ok: kea-foreign-private-import
+from urllib.parse import urlencode as _urlencode
+# ok: kea-foreign-private-import
+from netbox_branching.utilities import activate_branch, supports_branching
+# ok: kea-foreign-private-import
+from netbox import __version__
+# ruleid: kea-private-name-import
+from netbox_kea.views._base import _client_or_refusal
+# ruleid: kea-private-name-import
+from ._base import _run_change
+# ok: kea-foreign-private-import
+from . import _base
+
+
+def lazy():
+    # ruleid: kea-foreign-private-import
+    from netbox_branching.utilities import _get_tracked_branch_aliases
+
+    return _get_tracked_branch_aliases()

@@ -82,6 +82,6 @@ class JobRunnerFixture:
     def ok_job_log_typed_refusal(self):
         try:
             do()
-        except MetadataBusy as error:
+        except ImportRefused as error:
             # ok: kea-exception-detail-in-response
             self.logger.error(f"Import failed: {error.message}")
