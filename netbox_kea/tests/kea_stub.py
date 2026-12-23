@@ -92,7 +92,7 @@ def _raw_http_response(body: bytes, status: int = 200, url: str = "") -> request
     response.url = url
     response.encoding = "utf-8"
     response.headers["Content-Type"] = "application/json"
-    response._content = body
+    response.raw = io.BytesIO(body)
     return response
 
 

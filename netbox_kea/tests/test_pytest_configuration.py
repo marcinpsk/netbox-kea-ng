@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import io
 import itertools
 import operator
 import os
@@ -2857,7 +2858,7 @@ def test_user_preference_reset_uses_the_browser_login_identity(settings, cookie_
         def _response(self, response, fail_on_status_code):
             result = requests.Response()
             result.status_code = response.status_code
-            result._content = response.content
+            result.raw = io.BytesIO(response.content)
             if fail_on_status_code:
                 result.raise_for_status()
             return result

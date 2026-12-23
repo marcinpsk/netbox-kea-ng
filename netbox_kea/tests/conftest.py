@@ -149,9 +149,9 @@ def _test_database_name() -> str:
 def _prepopulate_url_resolver() -> None:
     """Best-effort: import every plugin urlconf so namespaces register early.
 
-    Must run with DB access unblocked (see ``django_db_setup``): ``_populate()`` can
-    import plugin urlconfs that touch the database, which pytest-django blocks during
-    ``pytest_configure`` (raising ``RuntimeError: Database access not allowed``, so the
+    Must run with DB access unblocked (see ``django_db_setup``): the first read of
+    ``namespace_dict`` imports plugin urlconfs that can touch the database, which
+    pytest-django blocks during ``pytest_configure`` (raising ``RuntimeError: Database access not allowed``, so the
     bootstrap silently never ran). Failures are *logged* (not silently swallowed) so a
     real bootstrap error isn't hidden behind a later, confusing ``NoReverseMatch``.
     """
@@ -161,7 +161,8 @@ def _prepopulate_url_resolver() -> None:
         django.setup()
         from django.urls import get_resolver
 
-        get_resolver()._populate()
+        # The first read of a public resolver dictionary populates the resolver.
+        get_resolver().namespace_dict
     except Exception:
         logger.exception("Failed to pre-populate Django URL resolver")
 

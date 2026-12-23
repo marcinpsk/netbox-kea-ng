@@ -24,11 +24,11 @@ connectivity checks.
 
 import csv
 import html
+import inspect
 import io
 import ipaddress
 import json
 import re
-import sys
 import time
 from contextlib import contextmanager
 from unittest.mock import patch
@@ -2819,7 +2819,7 @@ class TestBulkLeaseImportView(_ViewTestBase):
 
         def receive(sender, creation, **kwargs):
             # The frame of the running change loop holds the ChangeLoop with the rows that it classified as applied.
-            frame = sys._getframe()
+            frame = inspect.currentframe()
             while frame.f_code is not run_change_loop.__code__:
                 frame = frame.f_back
             (loop,) = [value for value in frame.f_locals.values() if isinstance(value, ChangeLoop)]
@@ -4408,7 +4408,7 @@ class TestLeaseDeletePartialFailure(_ViewTestBase):
                 {"pk": selected, "_confirm": "1"},
             )
         self.assertEqual(response.status_code, 302)
-        msgs = list(response.wsgi_request._messages)
+        msgs = list(get_messages(response.wsgi_request))
         msg_texts = [str(m) for m in msgs]
         # The delete itself should succeed despite journal failure
         has_success = any("Deleted 1" in t for t in msg_texts)
