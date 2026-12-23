@@ -41,3 +41,13 @@ import django.utils._os as os_helpers
 from __future__ import annotations
 # ok: kea-foreign-private-import
 import django.utils.functional as _functional
+# ruleid: kea-foreign-private-import
+from django.test.client import _MonkeyPatchedWSGIResponse
+# ruleid: kea-foreign-private-import
+from _pytest.fixtures import FixtureFunctionDefinition
+# ok: kea-foreign-private-import
+from tests.conftest import _record_created_server_ids
+# ok: kea-foreign-private-import
+from tests.ui.conftest import _delete_created_login_objects as delete_login_objects
+# ok: kea-foreign-private-import
+import tests._helpers

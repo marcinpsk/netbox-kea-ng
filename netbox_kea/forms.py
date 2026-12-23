@@ -7,7 +7,7 @@ from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING, Any, ClassVar, Generic, TypeVar, cast
 
 from django import forms
-from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
+from django.core.exceptions import ValidationError
 from django.forms.renderers import BaseRenderer
 from django.utils.html import format_html
 from django.utils.safestring import SafeString
@@ -193,31 +193,23 @@ def _validate_ip(value: str, version: Family) -> str:
 
 
 class _ServerConnectionFormMixin:
-    """Check the effective connection after native local model validation."""
+    """Check the effective connection after native validation passes."""
 
-    def _post_clean(self):
+    def full_clean(self):
+        """Probe each new or changed connection when the form has no other error."""
         before = None if self.instance._state.adding else service_connections(self.instance)
-        super()._post_clean()
-        if not self.errors:
-            try:
-                validate_connection_change(self.instance, before)
-            except ValidationError as exc:
-                self._update_errors(exc)
-
-    def _update_errors(self, errors):
-        """Keep omitted CSV fields as labeled row errors on every supported NetBox release."""
-        if hasattr(errors, "error_dict"):
-            mapped = {}
-            for field, field_errors in errors.error_dict.items():
-                if field != NON_FIELD_ERRORS and field not in self.fields:
-                    label = self._meta.model._meta.get_field(field).verbose_name
-                    mapped.setdefault(NON_FIELD_ERRORS, []).extend(
-                        ValidationError(f"{label}: {message}") for error in field_errors for message in error.messages
-                    )
-                else:
-                    mapped.setdefault(field, []).extend(field_errors)
-            errors = ValidationError(mapped)
-        super()._update_errors(errors)
+        # A CSV update can omit a column; Server labels the error of each field that this form does not have.
+        self.instance.form_fields = frozenset(self.fields)
+        try:
+            super().full_clean()
+        finally:
+            self.instance.form_fields = None
+        if not self.is_bound or self.errors:
+            return
+        try:
+            validate_connection_change(self.instance, before)
+        except ValidationError as exc:
+            self.add_error(None, Server.label_absent_field_errors(exc, present=self.fields))
 
 
 class ServerForm(_ServerConnectionFormMixin, NetBoxModelForm):

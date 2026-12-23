@@ -163,8 +163,10 @@ uv run python scripts/check_docs_media.py site docs/guide/assets
   It runs `test_branching.py` with `NETBOX_KEA_REQUIRE_BRANCHING=1`, so the module fails
   instead of skipping when netbox-branching is absent. `netbox_kea/branching.py` is the only
   module that imports `netbox_branching` (ADR 0007; design record #175). It uses only the documented plugin API of
-  netbox-branching, and no module reads a private name of another package or patches its code (ADR 0017; OpenGrep
-  `kea-foreign-private-import` and `kea-foreign-private-attribute`).
+  netbox-branching, and no module, the tests included, reads a private name of another package or patches its code
+  (ADR 0017; OpenGrep `kea-foreign-private-import` and `kea-foreign-private-attribute`).
+  `test_foreign_private_overrides.py` refuses a netbox_kea class, also a test case, that overrides a private method
+  of a base class of another package, such as `_post_clean()` or `_get_base_url()`.
   Every migration sets `fake_on_branch`; guard 4 in `test_branching.py` checks the value.
   `BranchRefusalMiddleware` in `branching.py` refuses every unsafe request to a netbox_kea URL
   callback in a branch, or with an unusable branch selection. Below the middleware, `KeaClient.command()`
@@ -785,7 +787,8 @@ resort, reserved for true external boundaries you cannot run locally.
 - **Standard NetBox model coverage via mixins.** For the `Server` model (a
   `NetBoxModel` with standard generic views + `NetBoxModelViewSet`), use NetBox's
   `ViewTestCases` / `APIViewTestCases` (see `test_server_generic.py`). Wire plugin
-  namespaces: UI `_get_base_url` → `plugins:netbox_kea:server_{}`; API
+  namespaces: the UI test case sets `ROOT_URLCONF` to `tests/server_generic_urls.py`, which also names the
+  plugin paths `netbox_kea:server_{}` (never override the private `_get_base_url()`); API
   `view_namespace = "plugins-api:netbox_kea"`. Submission connectivity checks are
   answered by `stub_kea({"version-get": ...})` in `setUp`. Model validation is local;
   build fixtures with `bulk_create`. These mixins

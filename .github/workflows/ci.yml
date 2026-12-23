@@ -255,6 +255,7 @@ jobs:
             --output netbox/configuration.py --plugin netbox_kea --plugin netbox_dhcp --branching
 
       # NETBOX_KEA_REQUIRE_BRANCHING=1 makes test_branching.py fail, not skip, without netbox-branching.
+      # test_foreign_private_overrides.py scans the test classes of test_branching.py only here.
       - name: Run netbox-branching tests
         working-directory: netbox/netbox
         env:
@@ -263,6 +264,7 @@ jobs:
           NETBOX_KEA_REQUIRE_BRANCHING: "1"
         run: |
           pytest ${{ github.workspace }}/netbox_kea/tests/test_branching.py \
+            ${{ github.workspace }}/netbox_kea/tests/test_foreign_private_overrides.py \
             --override-ini="DJANGO_SETTINGS_MODULE=netbox_kea.tests.isolated_settings" \
             --override-ini="pythonpath=${{ github.workspace }}/netbox/netbox" \
             -n auto \

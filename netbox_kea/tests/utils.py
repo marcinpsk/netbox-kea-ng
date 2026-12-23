@@ -42,7 +42,7 @@ from netbox_kea.sync_run_result import SyncCounts, SyncRunResult
 from .kea_stub import stub_kea
 
 if TYPE_CHECKING:
-    from django.test.client import _MonkeyPatchedWSGIResponse
+    from django.http import HttpResponseBase
 
     from netbox_kea.constants import Family
     from netbox_kea.subnet_catalogue import CatalogueSnapshot, CompleteCatalogueSnapshot
@@ -529,7 +529,7 @@ def _sync_page_urls(server: Server) -> tuple[str, str, str]:
     )
 
 
-def _get_with_writes(client: Client, url: str) -> tuple["_MonkeyPatchedWSGIResponse", list[str]]:
+def _get_with_writes(client: Client, url: str) -> tuple["HttpResponseBase", list[str]]:
     """GET ``url`` and return the response with each INSERT, UPDATE or DELETE statement it ran."""
     with CaptureQueriesContext(connection) as captured:
         response = client.get(url)
@@ -601,16 +601,15 @@ class _ViewTestBase(TestCase):
         )
 
     def _make_request(self):
-        """Return a RequestFactory request pre-loaded with a FallbackStorage message backend."""
-        from django.contrib.messages.storage.fallback import FallbackStorage
+        """Return a RequestFactory request with the session and the message storage that the middleware gives it."""
+        from django.contrib.messages.middleware import MessageMiddleware
+        from django.contrib.sessions.middleware import SessionMiddleware
         from django.test import RequestFactory
 
-        factory = RequestFactory()
-        request = factory.get("/")
+        request = RequestFactory().get("/")
         request.user = self.user
-        request.session = "session"
-        storage = FallbackStorage(request)
-        request._messages = storage
+        SessionMiddleware(lambda request: None).process_request(request)
+        MessageMiddleware(lambda request: None).process_request(request)
         return request
 
     @staticmethod

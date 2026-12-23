@@ -1,17 +1,17 @@
 # SPDX-FileCopyrightText: 2026 Marcin Zieba <marcinpsk@gmail.com>
 # SPDX-FileCopyrightText: 2023 Devon Mar <devon-mar@users.noreply.github.com>
 # SPDX-License-Identifier: Apache-2.0
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from contextvars import Context, ContextVar, copy_context
 from dataclasses import asdict, astuple, dataclass
 from dataclasses import field as dataclass_field
 from functools import partial, reduce
 from operator import or_
 from pathlib import Path
-from typing import TypeVar, cast, get_args
+from typing import TYPE_CHECKING, TypeVar, cast, get_args
 
 from django.contrib.contenttypes.fields import GenericForeignKey
-from django.core.exceptions import ValidationError
+from django.core.exceptions import NON_FIELD_ERRORS, FieldDoesNotExist, ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import connection, models
 from django.db.models.functions import MD5
@@ -34,6 +34,9 @@ from .integrations.dhcp_import_report import (
 )
 from .kea import KeaClient
 from .leases import AllocationKind
+
+if TYPE_CHECKING:
+    from .server_connection import ServiceConnections
 
 
 @dataclass(frozen=True)
@@ -332,6 +335,49 @@ class Server(JobsMixin, NetBoxModel):
             write_guard=branching.bind(),
             on_write=partial(display_cache.rotate_after_write, self),
         )
+
+    #: The connections that ``snapshot()`` recorded before a change. The bulk edit probes each one that changed.
+    connections_before: "ServiceConnections"
+
+    def snapshot(self) -> None:
+        """Record the change log snapshot and the connections before the change."""
+        super().snapshot()
+        from .server_connection import service_connections  # server_connection imports this module.
+
+        self.connections_before = service_connections(self)
+
+    #: The fields of the Server form that validates this instance, or None outside a form.
+    form_fields: Collection[str] | None = None
+
+    def full_clean(self, exclude=None, validate_unique=True, validate_constraints=True) -> None:
+        """Validate locally; in a form, report an error of a field that the form does not have as a labeled error."""
+        try:
+            super().full_clean(
+                exclude=exclude, validate_unique=validate_unique, validate_constraints=validate_constraints
+            )
+        except ValidationError as error:
+            if self.form_fields is None:
+                raise
+            raise self.label_absent_field_errors(error, self.form_fields) from error
+
+    @classmethod
+    def label_absent_field_errors(cls, error: ValidationError, present: Collection[str]) -> ValidationError:
+        """Return *error* with the error of each field not in *present* as a non-field error that starts with its label."""
+        if not hasattr(error, "error_dict"):
+            return error
+        mapped: dict[str, list[ValidationError]] = {}
+        for field, field_errors in error.error_dict.items():
+            if field != NON_FIELD_ERRORS and field not in present:
+                try:
+                    label = cls._meta.get_field(field).verbose_name
+                except FieldDoesNotExist:  # a custom field, for example cf_owner
+                    label = field
+                mapped.setdefault(NON_FIELD_ERRORS, []).extend(
+                    ValidationError(f"{label}: {message}") for item in field_errors for message in item.messages
+                )
+            else:
+                mapped.setdefault(field, []).extend(field_errors)
+        return ValidationError(mapped)
 
     def clean(self) -> None:
         """Validate the local Server configuration."""
