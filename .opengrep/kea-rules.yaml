@@ -1701,7 +1701,7 @@ rules:
       `_get_queryset`, `_fixture_setup`, `_fixture_teardown` and `_databases_names`. Allowed: `_meta`,
       `_base_manager`, `_default_manager` and `_state`, which Django documents, and `_replace` and `_value_`,
       which Python documents. A parameter or an assignment of the same name hides the import, so the rule skips
-      its uses. Limits: another private attribute of a local variable, a parameter, `self` or `super()` (for
+      its uses, also after a later import in the same function. Limits: another private attribute of a local variable, a parameter, `self` or `super()` (for
       example a Django form or formset), `getattr()` with another name and the migrations are not seen, and a
       name that a `for`, `with` or `except` target rebinds still counts as the import. An override of a private
       method of a base class of another package is the test `test_foreign_private_overrides.py`.
@@ -1761,6 +1761,8 @@ rules:
               - pattern: getattr($RECEIVER, "$NAME", ...)
           - pattern-not: self.$NAME
           - pattern-not: cls.$NAME
+          - pattern-not: getattr(self, "$NAME", ...)
+          - pattern-not: getattr(cls, "$NAME", ...)
           - metavariable-regex:
               metavariable: $NAME
               regex: ^(_messages|_content|_populate|_fixture_function_marker|_get_wrapped_function)$

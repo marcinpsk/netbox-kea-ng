@@ -130,3 +130,14 @@ class ServerViewTestCase(ViewTestCases.PrimaryObjectViewTestCase):
     def test_own_helpers(self, response):
         # ok: kea-foreign-private-attribute
         return self._messages(response), self._content
+
+    def test_own_getattr(self, response):
+        # ok: kea-foreign-private-attribute
+        own = getattr(self, "_content", None)
+        # ruleid: kea-foreign-private-attribute
+        return own, getattr(response, "_content", None)
+
+    @classmethod
+    def own_class_getattr(cls):
+        # ok: kea-foreign-private-attribute
+        return getattr(cls, "_content", None)
