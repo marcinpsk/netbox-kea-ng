@@ -518,7 +518,7 @@ def settle_subnet_ids(
     all DHCP servers, or *dhcp_server* only.
 
     Raises:
-        ImportRefused: When another transaction deleted a Subnet that needs a move.
+        ImportRefused: When another transaction deleted a Subnet that needs a move or that keeps a planned ID.
 
     """
     Subnet = plugin_model("Subnet")
@@ -542,7 +542,9 @@ def settle_subnet_ids(
         if chain is not None and requester is not None and current[requester] != key:
             chain[requester] = key
         if chain is None or any(claimed.get(number, pk) != pk for pk, number in chain.items()):
-            holder = Subnet.objects.select_related("prefix").get(pk=holds[key])
+            holder = Subnet.objects.select_related("prefix").filter(pk=holds[key]).first()
+            if holder is None:
+                raise deleted_row_refusal(plan.family)
             taken[key] = _subnet_id_taken(subnet, holder, capabilities)
             continue
         claimed.update({number: pk for pk, number in chain.items()})

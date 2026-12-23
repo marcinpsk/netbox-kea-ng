@@ -917,8 +917,27 @@ class ImportLockWaitTest(TransactionTestCase):
         self.assertNotEqual(moved_to, existing.pk)
         self.assertEqual(option.assigned_object_id, moved_to)
 
-    def _assert_a_deleted_row_refuses_the_family(self, row, config: dict) -> None:
-        """Import *config* while another session deletes *row* after its first read, and require the whole refusal."""
+    def test_a_subnet_that_another_session_deletes_while_it_holds_a_wanted_id_refuses_the_family(self):
+        from ipam.models import Prefix
+        from netaddr import IPNetwork
+
+        config = _stale_config()
+        self._import(config, _stale_hosts())
+        holder = apps.get_model(DHCP_PLUGIN, "Subnet").objects.create(
+            name="operator subnet",
+            prefix=Prefix.objects.create(prefix=IPNetwork("10.9.0.0/24")),
+            dhcp_server=self._mapped_row("server"),
+            subnet_id=43,
+        )
+        config[4]["subnet4"].append({"id": 43, "subnet": "203.0.113.0/24"})
+
+        self._assert_a_deleted_row_refuses_the_family(holder, config, before_the_lookup=True)
+
+    def _assert_a_deleted_row_refuses_the_family(self, row, config: dict, *, before_the_lookup: bool = False) -> None:
+        """Import *config* while another session deletes *row* at its first read, and require the whole refusal.
+
+        The delete commits after the read of *row* by its primary key, or before it with *before_the_lookup*.
+        """
         from netbox_kea.integrations.dhcp_import import run_dhcp_plugin_import
         from netbox_kea.integrations.dhcp_import_summary import ImportRefused
 
@@ -936,18 +955,18 @@ class ImportLockWaitTest(TransactionTestCase):
             finally:
                 connections.close_all()
 
-        def delete_after_the_lookup(execute, sql, params, many, context):
-            result = execute(sql, params, many, context)
+        def delete_at_the_lookup(execute, sql, params, many, context):
+            result = None if before_the_lookup else execute(sql, params, many, context)
             if not deleted and f'FROM "{table}"' in sql and row.pk in (params or ()):
                 deleted.append(True)
                 worker = threading.Thread(target=delete_in_another_session)
                 worker.start()
                 worker.join(timeout=20)
-            return result
+            return execute(sql, params, many, context) if before_the_lookup else result
 
         deleted: list[bool] = []
         with (
-            connection.execute_wrapper(delete_after_the_lookup),
+            connection.execute_wrapper(delete_at_the_lookup),
             stub_kea(_sync_responses(config, _stale_hosts())),
             self.assertRaises(ImportRefused) as refused,
         ):
