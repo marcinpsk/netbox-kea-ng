@@ -26,6 +26,7 @@ from .dhcp_import_fields import managed_fields
 from .dhcp_import_mappings import mapped_target, mark_options_mapped, observe_mapping
 from .dhcp_import_plan import planned_subtree
 from .dhcp_import_report import REASON_OUTCOME, Capability, ImportEntry, Kind, Outcome, Reason, written
+from .dhcp_import_summary import ImportRefused
 
 if TYPE_CHECKING:
     from ..models import Server
@@ -241,8 +242,8 @@ def write_row(adapter: RowAdapter) -> Any:
     With a late outcome, return a :class:`LateOutcome` and record no created or updated entry. The written store of
     the run holds the row. When the object is not written, each descendant in its planned subtree has an entry and a
     result in the store too. The failure table: an ``EventDispatchError``, a ``ManagedFieldsMismatch`` or a
-    ``WriteOrderError`` fails the run; a ``ValidationError`` gives the messages of the plugin; any other error gives a
-    write failure, and the server log holds it.
+    ``WriteOrderError`` fails the run; an ``ImportRefused`` refuses the family; a ``ValidationError`` gives the messages
+    of the plugin; any other error gives a write failure, and the server log holds it.
     """
     scope, key = adapter.scope, adapter.key
     path = key.path(scope.family)
@@ -266,7 +267,7 @@ def write_row(adapter: RowAdapter) -> Any:
                 diagnostics = adapter.diagnostics(row)
     except event_scope.EventDispatchError:
         raise
-    except (ManagedFieldsMismatch, WriteOrderError):
+    except (ManagedFieldsMismatch, WriteOrderError, ImportRefused):
         raise
     except ValidationError as error:
         result = NotWritten(adapter.refused_reason, f"The DHCP plugin refuses it: {' '.join(error.messages)}")

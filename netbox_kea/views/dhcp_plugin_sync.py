@@ -23,8 +23,8 @@ from django.views import View
 from netbox.views import generic
 from utilities.views import register_model_view
 
+from .. import branching
 from ..constants import Family
-from ..dhcp_mapping_lifecycle import ImportEventsNotDispatched, MetadataBusy
 from ..integrations import dhcp_plugin
 from ..integrations.dhcp_import import (
     FamilyRead,
@@ -37,6 +37,7 @@ from ..integrations.dhcp_import_mappings import mapped_rows
 from ..integrations.dhcp_import_plan import MappingSource, mapped_kinds, observations, plan_family
 from ..integrations.dhcp_import_report import KIND_LABELS, OUTCOME_LABELS, Kind, Outcome
 from ..integrations.dhcp_import_stale import stale_judgment
+from ..integrations.dhcp_import_summary import ImportEventsNotDispatched, ImportRefused
 from ..models import DhcpImportTrigger, Server
 from ..sync_permissions import sync_gate
 from ..tables import DhcpImportEntryTable
@@ -234,7 +235,7 @@ def family_drift(server: Server, family: Family, user) -> FamilyDrift:
         return drift
     plan = plan_family(read.config, read.reservations)
     observed = observations(plan)
-    judgment = stale_judgment(server, plan, observed)
+    judgment = stale_judgment(server, plan, observed, lock=False)
     for kind in mapped_kinds(family):
         observation, judged = observed[kind], judgment.kinds[kind]
         missing = dict.fromkeys(observation.sources - judged.observed.keys())
@@ -378,22 +379,10 @@ class ServerDhcpPluginView(ServerAccessMixin, generic.ObjectView):
         refusal = dhcp_plugin.integration_refusal(instance)
         return {
             "integration_refusal": refusal,
-            "mapping_unavailable": _mapping_unavailable() if not refusal else None,
             "sync_refusal": _sync_refusal(self.access),
             **latest_run_context(request, instance),
             **sync_nav_context(request, instance, "dhcp_plugin", integration_runs=not refusal),
         }
-
-
-def _mapping_unavailable() -> str | None:
-    """Return why the active branch cannot read DHCP Import Mappings, or ``None`` when it can."""
-    from ..dhcp_mapping_lifecycle import MappingUnavailable, require_branch_mappings
-
-    try:
-        require_branch_mappings()
-    except MappingUnavailable as error:
-        return str(error)
-    return None
 
 
 @register_model_view(Server, "dhcp_plugin_drift")
@@ -411,10 +400,20 @@ class ServerDhcpPluginDriftView(ServerAccessMixin, generic.ObjectView):
 
     def get_extra_context(self, request, instance):
         """Return the drift of each enabled family, or why the card cannot read it."""
-        refusal = dhcp_plugin.integration_refusal(instance) or _mapping_unavailable()
+        refusal = dhcp_plugin.integration_refusal(instance) or _branch_refusal()
         if refusal:
             return {"drift_refusal": refusal}
         return {"families": [family_drift(instance, family, request.user) for family in enabled_versions(instance)]}
+
+
+def _branch_refusal() -> str:
+    """Return why the drift card cannot read in the active branch, or an empty string on main.
+
+    In a branch the DHCP plugin rows come from the branch and the DHCP Import Mappings from main (ADR 0017).
+    """
+    if (branch := branching.active_branch()) is None:
+        return ""
+    return str(branching.BranchActive("A drift read of Kea", branch))
 
 
 def latest_run_context(request: HttpRequest, server: Server) -> dict[str, Any]:
@@ -475,7 +474,7 @@ class ServerDhcpPluginSyncNowView(ServerAccessMixin, View):
 
         try:
             results = run_dhcp_plugin_import(server, DhcpImportTrigger.MANUAL)
-        except (MetadataBusy, UnsupportedPluginVersion) as error:
+        except (ImportRefused, UnsupportedPluginVersion) as error:
             messages.error(request, error.message)
             return redirect
         except ImportEventsNotDispatched:

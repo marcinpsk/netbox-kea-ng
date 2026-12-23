@@ -65,7 +65,7 @@ def _run_option_change(
         edit = option_row_edit(rows, posted_snapshot(rows))
         run_change(request, confirmed, lambda: change(edit))
     except (DHCPOptionConflict, DHCPOptionNameChange) as exc:
-        formset._non_form_errors = formset.error_class([exc.message])
+        formset.refuse(exc.message)
         return False
     return True
 

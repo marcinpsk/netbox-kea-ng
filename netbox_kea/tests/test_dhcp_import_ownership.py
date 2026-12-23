@@ -815,14 +815,14 @@ class ImportOwnershipTest(TestCase):
         responses = _sync_responses({6: self.config}, {6: []})
         read_page = responses["reservation-get-page"]
 
-        def replay(body):
-            # Another writer, such as an ADR 0008 replay, confirms the mapping after the read started.
+        def confirm_during_the_read(body):
+            # Another writer confirms the mapping after the read started.
             KeaDhcpLink.objects.filter(server=self.server, kind=Kind.RESERVATION.value).update(
                 confirmation=next_confirmation_number()
             )
             return read_page(body)
 
-        responses["reservation-get-page"] = replay
+        responses["reservation-get-page"] = confirm_during_the_read
         # A plan without a cutoff judges no mapping.
         for label, run in (("no cutoff", lambda: self.import_hosts([])), ("newer mapping", None)):
             with self.subTest(label):

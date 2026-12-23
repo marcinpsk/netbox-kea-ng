@@ -3,10 +3,8 @@
 """Adapter to the optional NetBox DHCP plugin (``netbox_dhcp``, sys4).
 
 This module applies the plans of :mod:`netbox_kea.integrations.dhcp_import_plan` to the DHCP plugin and
-compares DHCP data. The mapping lifecycle module coordinates
-its targets with native branching. Both modules resolve optional DHCP models lazily,
-so netbox-kea imports cleanly when the DHCP plugin is absent. Call
-:func:`is_available` before any other entry point. :func:`integration_refusal` is the
+compares DHCP data. It resolves optional DHCP models lazily, so netbox-kea imports cleanly when the DHCP plugin
+is absent. Call :func:`is_available` before any other entry point. :func:`integration_refusal` is the
 only rule that decides whether the integration runs for a Server.
 
 v1 scope (import + diff, read-only against Kea):
@@ -30,8 +28,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from django.apps import apps
+from django.db import IntegrityError, connections
 
-from ..dhcp_mapping_lifecycle import coordinated_import
+from .. import branching, event_scope
 from ..mappers.kea_to_dhcp import ServerConfigIntent
 from .dhcp_import_networks import (
     ClassReferences,
@@ -56,7 +55,7 @@ from .dhcp_import_server import (
     upsert_dhcp_server,
 )
 from .dhcp_import_stale import remove_stale_objects, stale_judgment, unobserved_kinds
-from .dhcp_import_summary import ImportSummary
+from .dhcp_import_summary import ImportEventsNotDispatched, ImportRefused, ImportSummary
 from .dhcp_import_write import WriteScope, WrittenStore
 from .dhcp_plugin_capabilities import PLUGIN_APP_LABEL, PluginCapabilities, plugin_model, probe
 
@@ -65,6 +64,10 @@ if TYPE_CHECKING:
     from ..ipam_sources import ObjectField
     from ..models import DhcpIntegrationConfig, Server
     from .dhcp_import_plan import FamilyPlan
+
+
+#: The two-key advisory transaction lock that keeps the applies of all DHCP Imports apart; earlier releases use it too.
+APPLY_LOCK = (0x4B4541, 0x44484350)
 
 
 def is_available() -> bool:
@@ -176,8 +179,57 @@ def import_definitions_and_classes(
     return OptionReferences(definitions, ClassReferences(scope.written))
 
 
-@coordinated_import
 def apply_plan(server, plan: FamilyPlan, capabilities: PluginCapabilities) -> ImportSummary:
+    """Apply the plan of one ``(server, family)`` to the DHCP plugin in one transaction, on main only.
+
+    The apply holds :data:`APPLY_LOCK` until its transaction ends, so the applies of two imports never interleave.
+
+    Raises:
+        BranchActive: When a branch is active. Nothing is written.
+        ImportRefused: When another import holds the apply lock and the caller holds a transaction, when another
+            transaction deleted a row that the import writes, or when the COMMIT finds a reference to an object that
+            another transaction deleted. Nothing is written.
+        ImportEventsNotDispatched: When the family committed and NetBox could not dispatch its events.
+
+    """
+    branching.refuse_in_branch("A DHCP-plugin import")
+    opened = not connections["default"].in_atomic_block
+    wait = not event_scope.in_transaction()
+    summary = None
+    try:
+        with event_scope.atomic():
+            _hold_apply_lock(plan.family, wait=wait)
+            summary = _apply(server, plan, capabilities)
+    except IntegrityError as error:
+        # Only the COMMIT that this block opened checks deferred references after the apply returned.
+        if opened and summary is not None and getattr(error.__cause__, "sqlstate", None) == "23503":
+            raise ImportRefused(
+                f"The DHCPv{plan.family} import referenced an object that no longer exists. "
+                f"Nothing changed for DHCPv{plan.family}. Run the import again."
+            ) from error
+        raise
+    except event_scope.EventDispatchError as error:
+        if summary is None:
+            raise
+        raise ImportEventsNotDispatched(summary) from error
+    return summary
+
+
+def _hold_apply_lock(family: int, *, wait: bool) -> None:
+    """Take :data:`APPLY_LOCK` until the transaction ends. Without *wait*, refuse while another import holds it.
+
+    A caller's transaction can hold row locks that the other import waits for, so it does not wait.
+    """
+    function = "pg_advisory_xact_lock" if wait else "pg_try_advisory_xact_lock"
+    with connections["default"].cursor() as cursor:
+        cursor.execute(f"SELECT {function}(%s, %s)", APPLY_LOCK)
+        if not wait and not cursor.fetchone()[0]:
+            raise ImportRefused(
+                f"Another DHCP Import holds the DHCP plugin. Nothing changed for DHCPv{family}. Retry this operation."
+            )
+
+
+def _apply(server, plan: FamilyPlan, capabilities: PluginCapabilities) -> ImportSummary:
     """Apply the plan of one ``(server, family)`` to the DHCP plugin, writing a gated fact only with its *capabilities*.
 
     Idempotent: re-running finds each row through its ``KeaDhcpLink`` mapping and updates it rather than
@@ -230,7 +282,7 @@ def apply_plan(server, plan: FamilyPlan, capabilities: PluginCapabilities) -> Im
     scope.written.require_decided()
     # The Reservation writes come before the stale cleanup, so the cleanup sees each kept row as the run wrote it.
     observed = observations(plan)
-    judgment = stale_judgment(server, plan, observed)
+    judgment = stale_judgment(server, plan, observed, lock=True)
     unobserved = unobserved_kinds(judgment, remove_stale_objects(judgment, plan.family, summary))
     # The delegated-prefix reconciles come after the stale cleanup, so a Prefix that only a removed row used can go.
     if delegated_step is not None:

@@ -19,9 +19,9 @@ from . import _base
 from . import __version__
 # ok: kea-private-name-import
 from ._base import run_change
-# ok: kea-private-name-import
+# ruleid: kea-foreign-private-import
 from django.utils import _os
-# ok: kea-private-name-import
+# ruleid: kea-foreign-private-import
 from netbox_kea_other import _x
 # ok: kea-private-name-import
 from .reservations import public as _alias
