@@ -45,12 +45,12 @@ from .dhcp_import_fields import (
     NETWORK_FIELDS,
     POOL_FIELDS,
 )
-from .dhcp_import_mappings import subnet_id_mappings, unlinked
+from .dhcp_import_mappings import deleted_row_refusal, subnet_id_mappings, unlinked
 from .dhcp_import_options import CustomDefinitions, OptionReferences, upsert_options, write_option_definition
 from .dhcp_import_plan import InvalidPoolKey, NamedKey, PoolKey, SubnetKey, planned_options
 from .dhcp_import_report import KIND_LABELS, Capability, ImportEntry, Kind, Reason, not_written
 from .dhcp_import_server import no_interface_detail, synthesized_name
-from .dhcp_import_summary import ImportSummary
+from .dhcp_import_summary import ImportRefused, ImportSummary
 from .dhcp_import_values import Source, declared_value, gated_values, settings_fields, user_context_fields
 from .dhcp_import_write import FAILED, NotWritten, RowAdapter, WriteScope, WrittenStore, write_row
 from .dhcp_plugin_capabilities import PluginCapabilities, plugin_model
@@ -516,6 +516,10 @@ def settle_subnet_ids(
     A row that an earlier importer let the plugin number moves to its Kea subnet ID. So can a mapped row of another
     family or Server that holds the ID. The capability probe decides the scope of the plugin's uniqueness rule:
     all DHCP servers, or *dhcp_server* only.
+
+    Raises:
+        ImportRefused: When another transaction deleted a Subnet that needs a move.
+
     """
     Subnet = plugin_model("Subnet")
     planned = {subnet.key.subnet_id: subnet for subnet in plan.subnets}
@@ -551,8 +555,14 @@ def settle_subnet_ids(
         return SubnetIdSettlement(MappingProxyType(taken), frozenset(renumbered), frozenset())
     try:
         with event_scope.atomic():
-            _move_subnet_ids(Subnet.objects.in_bulk(moves), moves, holds)
+            # The row locks come before the saves, which would insert a deleted row again.
+            rows = Subnet.objects.select_for_update(of=("self",)).in_bulk(moves)
+            if len(rows) != len(moves):
+                raise deleted_row_refusal(plan.family)
+            _move_subnet_ids(rows, moves, holds)
     except event_scope.EventDispatchError:
+        raise
+    except ImportRefused:
         raise
     except Exception as exc:
         # The Subnets that need a move fail. The others still import.

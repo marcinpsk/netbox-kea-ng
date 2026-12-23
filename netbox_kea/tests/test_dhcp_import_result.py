@@ -785,12 +785,16 @@ class ImportLockWaitTest(TransactionTestCase):
     def setUp(self):
         self.server = _make_db_server(name="lock-wait", sync_dhcp_plugin_enabled=True, dhcp6=False)
 
-    def _import(self, config: dict, hosts: dict) -> list:
+    def _import_here(self, config: dict, hosts: dict) -> list:
+        """Run the import on the open connection, so a wrapper on that connection sees its statements."""
         from netbox_kea.integrations.dhcp_import import run_dhcp_plugin_import
 
+        with stub_kea(_sync_responses(config, hosts)):
+            return run_dhcp_plugin_import(self.server, DhcpImportTrigger.MANUAL)
+
+    def _import(self, config: dict, hosts: dict) -> list:
         try:
-            with stub_kea(_sync_responses(config, hosts)):
-                return run_dhcp_plugin_import(self.server, DhcpImportTrigger.MANUAL)
+            return self._import_here(config, hosts)
         finally:
             connections.close_all()
 
@@ -841,22 +845,92 @@ class ImportLockWaitTest(TransactionTestCase):
         self.assertTrue(locked, "A delete in another session did not wait for the confirmed target")
         self.assertFalse(_refused_lock(table, dhcp_server.pk, "UPDATE"))
 
-    def test_a_row_that_another_session_deletes_during_the_import_refuses_the_family(self):
+    def _mapped_row(self, kind: str, **lookup):
+        return KeaDhcpLink.objects.get(server=self.server, kind=kind, **lookup).sys4_object
+
+    @contextlib.contextmanager
+    def _assert_locked_before_each_update(self, row):
+        """Require that another session cannot delete *row* when the block updates it."""
+        table = row._meta.db_table
+        locked: list[bool] = []
+
+        def probe(execute, sql, params, many, context):
+            if sql.startswith(f'UPDATE "{table}"') and row.pk in (params or ()):
+                locked.append(_refused_lock(table, row.pk, "UPDATE"))
+            return execute(sql, params, many, context)
+
+        with connection.execute_wrapper(probe):
+            yield
+        self.assertTrue(locked, "The import did not update the row")
+        self.assertTrue(all(locked), "Another session could delete the row before its save, which inserts it again")
+
+    def test_an_unchanged_row_that_another_session_deletes_during_the_import_refuses_the_family(self):
+        config = _stale_config()
+        self._import(config, _stale_hosts())
+
+        self._assert_a_deleted_row_refuses_the_family(self._mapped_row("client_class"), config)
+
+    def test_a_changed_row_that_another_session_deletes_before_its_save_refuses_the_family(self):
+        config = _stale_config()
+        self._import(config, _stale_hosts())
+        config[4]["client-classes"][0]["test"] = "option[60].hex == 'phone'"
+
+        self._assert_a_deleted_row_refuses_the_family(self._mapped_row("client_class"), config)
+
+    def test_a_subnet_that_another_session_deletes_before_its_id_move_refuses_the_family(self):
+        config = _stale_config()
+        self._import(config, _stale_hosts())
+        subnet = self._mapped_row("subnet", kea_subnet_id=41)
+        type(subnet).objects.filter(pk=subnet.pk).update(subnet_id=941)
+
+        self._assert_a_deleted_row_refuses_the_family(subnet, config)
+
+    def test_a_subnet_id_move_locks_the_subnet_before_its_save(self):
+        config = _stale_config()
+        self._import(config, _stale_hosts())
+        subnet = self._mapped_row("subnet", kea_subnet_id=41)
+        type(subnet).objects.filter(pk=subnet.pk).update(subnet_id=941)
+
+        with self._assert_locked_before_each_update(subnet):
+            ((_family, summary),) = self._import_here(config, _stale_hosts())
+
+        self.assertEqual(summary.errors, 0, summary.warnings)
+        subnet.refresh_from_db()
+        self.assertEqual(subnet.subnet_id, 41)
+
+    def test_the_option_move_of_an_upgrade_locks_the_option_before_its_save(self):
+        self.server.dhcp6 = True
+        self.server.save()
+        existing = apps.get_model(DHCP_PLUGIN, "DHCPServer").objects.create(name=self.server.name)
+        definition = apps.get_model(DHCP_PLUGIN, "OptionDefinition").objects.create(
+            name="site-code", code=241, type="uint8", space="dhcp6", family=6, dhcp_server=existing
+        )
+        option = apps.get_model(DHCP_PLUGIN, "Option").objects.create(
+            definition=definition, data="7", assigned_object=existing
+        )
+
+        with self._assert_locked_before_each_update(option):
+            self._import_here({4: {"subnet4": []}, 6: {"subnet6": []}}, {})
+
+        option.refresh_from_db()
+        moved_to = KeaDhcpLink.objects.get(server=self.server, family=6, kind="server").object_id
+        self.assertNotEqual(moved_to, existing.pk)
+        self.assertEqual(option.assigned_object_id, moved_to)
+
+    def _assert_a_deleted_row_refuses_the_family(self, row, config: dict) -> None:
+        """Import *config* while another session deletes *row* after its first read, and require the whole refusal."""
         from netbox_kea.integrations.dhcp_import import run_dhcp_plugin_import
         from netbox_kea.integrations.dhcp_import_summary import ImportRefused
 
-        config = _stale_config()
-        self._import(config, _stale_hosts())
-        client_class = KeaDhcpLink.objects.get(server=self.server, kind="client_class").sys4_object
-        table = client_class._meta.db_table
-        # Written before the client class, so the refusal must roll it back.
+        table = row._meta.db_table
+        # Written before *row*, so the refusal must roll it back.
         config[4]["option-def"].append({"name": "site-zone", "code": 242, "type": "uint8", "space": "dhcp4"})
         errors: list[BaseException] = []
 
         def delete_in_another_session() -> None:
             try:
                 with transaction.atomic():
-                    type(client_class).objects.get(pk=client_class.pk).delete()
+                    type(row).objects.get(pk=row.pk).delete()
             except BaseException as error:  # noqa: BLE001 (the test thread reports it)
                 errors.append(error)
             finally:
@@ -864,9 +938,8 @@ class ImportLockWaitTest(TransactionTestCase):
 
         def delete_after_the_lookup(execute, sql, params, many, context):
             result = execute(sql, params, many, context)
-            if not deleted and f'FROM "{table}"' in sql and client_class.pk in (params or ()):
+            if not deleted and f'FROM "{table}"' in sql and row.pk in (params or ()):
                 deleted.append(True)
-                # The unchanged class is read and not saved, so only observe_mapping() can see that it is gone.
                 worker = threading.Thread(target=delete_in_another_session)
                 worker.start()
                 worker.join(timeout=20)
@@ -888,8 +961,9 @@ class ImportLockWaitTest(TransactionTestCase):
         )
         definitions = apps.get_model(DHCP_PLUGIN, "OptionDefinition").objects.filter(standard=False)
         self.assertEqual(sorted(definitions.values_list("code", flat=True)), [241])
-        self.assertFalse(type(client_class).objects.filter(pk=client_class.pk).exists())
-        self.assertFalse(KeaDhcpLink.objects.filter(object_id=client_class.pk, kind="client_class").exists())
+        self.assertFalse(type(row).objects.filter(pk=row.pk).exists())
+        links = KeaDhcpLink.objects.filter(object_type=ContentType.objects.get_for_model(row), object_id=row.pk)
+        self.assertFalse(links.exists())
         latest = DhcpImportRun.objects.filter(server=self.server)[0]
         self.assertIn(("server", "skipped", "write_failed", "Dhcp4"), _entries(latest))
         self.assertIn("stopped", DhcpImportEntry.objects.get(run=latest, kind="server", reason="write_failed").detail)

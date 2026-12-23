@@ -263,7 +263,6 @@ def write_row(adapter: RowAdapter) -> Any:
                     before = adapter.state(row)
                 extra = adapter.adoption_fields(row) if adopted else {}
                 outcome = _write_child(row, created, adapter, extra, before.relations if before is not None else None)
-                observe_mapping(scope.server, scope.family, row, _source(key))
                 diagnostics = adapter.diagnostics(row)
     except event_scope.EventDispatchError:
         raise
@@ -343,18 +342,23 @@ def adopt_options(
 def _write_child(
     row, created: bool, adapter: RowAdapter, extra: dict, current: Mapping[str, frozenset[int]] | None
 ) -> Outcome | None:
-    """Write the managed fields, the *extra* fields and the relations of a DHCP plugin *row*. Return its outcome.
+    """Write the mapping, the managed fields, the *extra* fields and the relations of a DHCP plugin *row*.
 
-    *current* holds the related rows that the caller already read. The outcome is ``None`` for a row that did not
+    *current* holds the related rows that the caller already read. The returned outcome is ``None`` for a row that did not
     change. With a late outcome the caller writes more of the row, so an existing row takes its change-log snapshot
     also when this write changes nothing.
     """
-    capabilities = adapter.scope.capabilities
+    scope, source = adapter.scope, _source(adapter.key)
+    capabilities = scope.capabilities
+    if not created:
+        # The row lock comes before the save, which would insert a deleted row again.
+        observe_mapping(scope.server, scope.family, row, source)
     fields = adapter.fields(row)
     relations = relation_changes(row, adapter.relations(row), current)
     changes: dict = {}
     if created:
         _create_row(row, fields, capabilities)
+        observe_mapping(scope.server, scope.family, row, source)
     elif changes := {
         **managed_changes(row, fields, capabilities),
         **{name: value for name, value in extra.items() if getattr(row, name) != value},

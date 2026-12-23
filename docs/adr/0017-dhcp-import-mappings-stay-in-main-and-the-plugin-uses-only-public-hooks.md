@@ -49,7 +49,9 @@ branching resolver answers `False` for each of them, and ADR 0007 applies to map
   refuses with the retry message in a transaction of its caller.
 - `observe_mapping()` locks the row of the target (`select_for_update()`) and refuses with the retry message when
   another transaction deleted it. So a delete of the target in another transaction waits for the commit, and a new
-  mapping does not name a row that is gone.
+  mapping does not name a row that is gone. The import takes this lock before it saves an existing row, because Django
+  inserts a row again when its UPDATE finds no row. The Subnet ID moves and the Option move of an upgrade also lock
+  each row before its save.
 - The stale removal locks each stale row before it reads the rows that the delete reaches. Django creates PostgreSQL
   foreign keys as `DEFERRABLE INITIALLY DEFERRED`, so the foreign key check of a new child of a stale row runs at the
   COMMIT of its transaction. That check takes a key share lock on the stale row, so the COMMIT waits for the import,
@@ -75,8 +77,9 @@ Each check of ADR 0008 that this change removes, and each loss that it accepts:
 - A revert no longer restores a mapping or its `options_mapped` value, and no longer checks that the source Server
   of the mapping exists.
 - The import does not serialize against concurrent operator edits of DHCP plugin rows, or against a branch merge or
-  revert. The row locks cover only the target in `observe_mapping()` and the stale rows: a field that an operator edits
-  during the import, and a DHCP Option that an operator assigns to a stale row, are not covered.
+  revert. The row locks cover only the target in `observe_mapping()`, the moved Subnets and Options, and the stale
+  rows: a field that an operator edits during the import, and a DHCP Option that an operator assigns to a stale row,
+  are not covered.
 - A deleted reference still fails the COMMIT of the import, which refuses the family with the retry message.
 - A branch that an earlier release merged, and that deleted a mapped DHCP object, cannot be reverted after the
   upgrade. Its change log holds the mapping delete without `confirmation`, which ADR 0008 left out of mapping history.

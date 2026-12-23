@@ -52,12 +52,20 @@ def mapped_target(server, family: int, source: MappingSource):
     return mapping.sys4_object if mapping is not None else None
 
 
+def deleted_row_refusal(family: int) -> ImportRefused:
+    """Return the refusal of *family* when another transaction deleted a row that the import writes."""
+    return ImportRefused(
+        "Another transaction deleted a DHCP plugin row that the import writes. "
+        f"Nothing changed for DHCPv{family}. Retry this operation."
+    )
+
+
 def observe_mapping(server, family: int, target, source: MappingSource):
     """Record a source association, or refresh its observation without a semantic history change.
 
     Each call confirms the mapping with a new number of the confirmation sequence (ADR 0006). It first locks the row of
     *target* until the transaction ends, so a delete in another transaction waits for the commit, and the mapping never
-    names a row that is gone.
+    names a row that is gone. Call it before a save of an existing *target*: Django inserts a deleted row again.
 
     Raises:
         ImportRefused: When another transaction deleted *target*.
@@ -66,10 +74,7 @@ def observe_mapping(server, family: int, target, source: MappingSource):
     from django.contrib.contenttypes.models import ContentType
 
     if not type(target)._base_manager.select_for_update().filter(pk=target.pk).exists():
-        raise ImportRefused(
-            "Another transaction deleted a DHCP plugin row that the import writes. "
-            f"Nothing changed for DHCPv{family}. Retry this operation."
-        )
+        raise deleted_row_refusal(family)
 
     association = {
         **_source_columns(server, family, source),
