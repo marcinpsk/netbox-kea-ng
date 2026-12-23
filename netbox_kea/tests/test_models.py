@@ -727,8 +727,15 @@ class TestKeaDhcpLinkIdentity(TestCase):
         }
         for object_id, (kind, subnet_id, identity) in enumerate(shapes.values(), start=1):
             self._link(kind, object_id=object_id, kea_subnet_id=subnet_id, kea_identity=identity).save()
+        # On a few rows each index has the same cost, so the planner can also take the index of the Server.
+        KeaDhcpLink.objects.bulk_create(
+            self._link(
+                "option", object_id=number, kea_subnet_id=7 if number % 2 else None, kea_identity=f"other-{number}"
+            )
+            for number in range(100, 500)
+        )
         with connection.cursor() as cursor:
-            # The table is small, so only a plan without a sequential scan shows that the index fits the query.
+            cursor.execute("ANALYZE netbox_kea_keadhcplink")
             cursor.execute("SET LOCAL enable_seqscan = off")
         for index, (kind, subnet_id, identity) in shapes.items():
             with self.subTest(index):
