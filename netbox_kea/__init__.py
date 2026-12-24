@@ -56,11 +56,9 @@ class NetBoxKeaConfig(PluginConfig):
         super().ready()
         warn_removed_settings()
         branching.register()
-        from .dhcp_mapping_lifecycle import register as register_mapping_lifecycle
         from .integrations.dhcp_import_mappings import register_link_cleanup
 
         register_link_cleanup()
-        register_mapping_lifecycle()
 
 
 config = NetBoxKeaConfig

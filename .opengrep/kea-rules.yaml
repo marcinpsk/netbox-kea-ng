@@ -1640,6 +1640,138 @@ rules:
           metavariable: $NAME
           regex: ^_(?!_)
 
+  - id: kea-foreign-private-import
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Do not import a private name (a name that starts with one `_`) of another package (ADR 0017), also in the
+      tests. A release of netbox-branching, NetBox, Django or a test tool can rename or remove it without notice,
+      and an import at startup then stops NetBox or the test run. Use a documented API: a public function, a
+      signal, a hook or a public type. The rule sees `from <module> import _x`, also inside parentheses and with
+      `as`, and an import of a private module (`import package._module`, `from package._module import name`),
+      for each module outside `netbox_kea` and the repository's own `tests` package. Allowed: a dunder name such
+      as `__version__` or `__future__`, and a private alias of a public name (`import x as _y`). Limits:
+      `getattr()`, `importlib` and the migrations are not seen. An attribute read of a private name is the rule
+      `kea-foreign-private-attribute`.
+    metadata:
+      category: maintainability
+      confidence: HIGH
+    paths:
+      include:
+        - "netbox_kea/**"
+        - "tests/**"
+        - "kea-foreign-private-import.py"
+      exclude:
+        - "**/migrations/**"
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: from $MODULE import $NAME
+              - pattern: from $MODULE import $NAME as $ALIAS
+          - metavariable-regex:
+              metavariable: $MODULE
+              regex: ^(?!(netbox_kea|tests)(\.|$))[A-Za-z_]\w*(\.\w+)*$
+          - metavariable-regex:
+              metavariable: $NAME
+              regex: ^_(?!_)
+      - patterns:
+          - pattern-either:
+              - pattern: from $MODULE import $NAME
+              - pattern: from $MODULE import $NAME as $ALIAS
+              - pattern: import $MODULE
+              - pattern: import $MODULE as $ALIAS
+          - metavariable-regex:
+              metavariable: $MODULE
+              regex: ^(?!(netbox_kea|tests)(\.|$))(\w+\.)*_(?!_)\w*(\.\w+)*$
+
+  - id: kea-foreign-private-attribute
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Do not read or write a private attribute (a name that starts with one `_`) of a module, class or object of
+      another package (ADR 0017), also in the tests. An assignment patches the other package, and a read depends
+      on code that its next release can change. Use a documented API: a public function, a signal, a hook, a
+      public attribute or a public setting. The rule sees `<name>._x` when `<name>` comes from an import of a
+      module outside `netbox_kea` and the repository's own `tests` package in the same file (`import m`,
+      `from m import name`, also with `as`); the module decides, not the alias. It also sees, on any receiver
+      but `self` and `cls`, and in `getattr()` with a literal name, the private names that the tests used:
+      `_messages` of a Django request, `_content` of a requests response, `_populate` of a URL resolver,
+      `_fixture_function_marker` and `_get_wrapped_function` of a pytest fixture. On any receiver, also `self`,
+      it sees the private methods of the Django and NetBox test cases: `_get_base_url`, `_get_url`,
+      `_get_queryset`, `_fixture_setup`, `_fixture_teardown` and `_databases_names`. Allowed: `_meta`,
+      `_base_manager`, `_default_manager` and `_state`, which Django documents, and `_replace` and `_value_`,
+      which Python documents. A parameter or an assignment of the same name hides the import, so the rule skips
+      its uses, also after a later import in the same function. Limits: another private attribute of a local variable, a parameter, `self` or `super()` (for
+      example a Django form or formset), `getattr()` with another name and the migrations are not seen, and a
+      name that a `for`, `with` or `except` target rebinds still counts as the import. An override of a private
+      method of a base class of another package is the test `test_foreign_private_overrides.py`.
+    metadata:
+      category: maintainability
+      confidence: MEDIUM
+    paths:
+      include:
+        - "netbox_kea/**"
+        - "tests/**"
+        - "kea-foreign-private-attribute.py"
+      exclude:
+        - "**/migrations/**"
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          from $MODULE import $OBJ
+                          ...
+                      - pattern-inside: |
+                          from $MODULE import $ORIGINAL as $OBJ
+                          ...
+                  - metavariable-regex:
+                      metavariable: $MODULE
+                      regex: ^(?!(netbox_kea|tests)(\.|$))[A-Za-z_]\w*(\.\w+)*$
+              - patterns:
+                  - pattern-inside: |
+                      import $OBJ
+                      ...
+                  - metavariable-regex:
+                      metavariable: $OBJ
+                      regex: ^(?!(netbox_kea|tests)(\.|$))[A-Za-z_]\w*(\.\w+)*$
+              - patterns:
+                  - pattern-inside: |
+                      import $MODULE as $OBJ
+                      ...
+                  - metavariable-regex:
+                      metavariable: $MODULE
+                      regex: ^(?!(netbox_kea|tests)(\.|$))[A-Za-z_]\w*(\.\w+)*$
+          - pattern: $OBJ.$NAME
+          # A parameter or a local name of the import name is another object.
+          - pattern-not-inside: |
+              def $FUNC(..., $OBJ, ...):
+                  ...
+          - pattern-not-inside: |
+              $OBJ = $VALUE
+              ...
+          - metavariable-regex:
+              metavariable: $NAME
+              regex: ^_(?!_|meta$|base_manager$|default_manager$|state$|replace$|value_$)
+      # The private names of other packages that the tests used, on an object of any origin.
+      - patterns:
+          - pattern-either:
+              - pattern: $RECEIVER.$NAME
+              - pattern: getattr($RECEIVER, "$NAME", ...)
+          - pattern-not: self.$NAME
+          - pattern-not: cls.$NAME
+          - pattern-not: getattr(self, "$NAME", ...)
+          - pattern-not: getattr(cls, "$NAME", ...)
+          - metavariable-regex:
+              metavariable: $NAME
+              regex: ^(_messages|_content|_populate|_fixture_function_marker|_get_wrapped_function)$
+      - patterns:
+          - pattern: $RECEIVER.$NAME
+          - metavariable-regex:
+              metavariable: $NAME
+              regex: ^(_get_base_url|_get_url|_get_queryset|_fixture_setup|_fixture_teardown|_databases_names)$
+
   - id: kea-server-permission-outside-server-scope
     languages: [python]
     severity: ERROR
@@ -1852,9 +1984,8 @@ rules:
     message: >-
       Read and write DHCP Import Mappings through `netbox_kea/integrations/dhcp_import_mappings.py`, the
       Mapping store. It holds every `KeaDhcpLink` query of the DHCP Import, so each lookup of a source goes
-      through its unique index (`exact_source`) and each write takes the mapping lock of ADR 0008. Add a
-      function there and call it. Exempt: the ADR 0008 coordination in `dhcp_mapping_lifecycle.py`,
-      `models.py`, the REST API, GraphQL, the migrations and the tests. Limits: the rule sees
+      through its unique index (`exact_source`). Add a function there and call it. Exempt: `models.py`, the
+      REST API, GraphQL, the migrations and the tests. Limits: the rule sees
       `KeaDhcpLink.objects`, `KeaDhcpLink._base_manager` and a `KeaDhcpLink(...)` call by that name. An alias
       of the class, a model from `apps.get_model()`, a related manager (`server.dhcp_plugin_links`) and a raw
       SQL query are not seen.
@@ -1867,7 +1998,6 @@ rules:
         - "kea-dhcp-mapping-query-outside-store.py"
       exclude:
         - "netbox_kea/integrations/dhcp_import_mappings.py"
-        - "netbox_kea/dhcp_mapping_lifecycle.py"
         - "netbox_kea/models.py"
         - "netbox_kea/api/**"
         - "netbox_kea/graphql.py"

@@ -21,10 +21,11 @@ snapshots are keyed by Server pk, so a branch read would fill the key that main 
 ## Decision
 
 With netbox-branching installed and a branch active, live Kea and import operations remain read-only.
-[ADR 0008](0008-dhcp-import-mappings-follow-target-branch-history.md) supersedes this decision only
-for DHCP Import Mappings and their recovery lifecycle:
+DHCP Import Mappings are main-only rows too
+([ADR 0017](0017-dhcp-import-mappings-stay-in-main-and-the-plugin-uses-only-public-hooks.md), which supersedes
+ADR 0008):
 
-- Server, sync settings and IPAM ownership rows are main-only. A branching resolver answers
+- Server, sync settings, IPAM ownership and DHCP Import Mapping rows are main-only. A branching resolver answers
   `False` for those models. A delete in a branch reaches a main-only plugin model with a writing foreign key to a
   branchable model outside the plugin. Such a key must be a concrete `CASCADE` key, so the
   `pre_delete` receiver refuses the delete. The ADR 0006 ownership link is the first
@@ -45,7 +46,7 @@ that adds it.
 
 - A branch shows live Kea data and main's Kea servers; other NetBox objects follow
   netbox-branching's routing.
-- DHCP Import Mappings exist in fresh branches and require the recovery boundaries in ADR 0008.
+- A delete of a DHCP Import target in a branch leaves main's mapping, and the merge deletes it (ADR 0017).
 - A VRF that a Server syncs into can no longer be deleted, in main or in a branch, while the
   Server uses it.
 - Full write support in branches would reverse this decision.

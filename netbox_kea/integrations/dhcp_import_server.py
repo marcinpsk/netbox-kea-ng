@@ -188,7 +188,8 @@ def _move_family_options(dhcp_server, adoption_servers: tuple[int, ...], family:
         assigned_object_id__in=[pk for pk in adoption_servers if pk != dhcp_server.pk],
         definition__family=family,
     )
-    for option in stale:
+    # The row lock comes before the save, which would insert a deleted row again.
+    for option in stale.select_for_update(of=("self",)):
         option.snapshot()
         option.assigned_object_id = dhcp_server.pk
         option.save()
