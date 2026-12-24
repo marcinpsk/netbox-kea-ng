@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import io
 import itertools
 import operator
 import os
@@ -712,7 +713,7 @@ def test_database_jobs_use_the_shared_ci_configuration_writer():
     for anchor in ("netbox-test-services", "checkout-repository", "setup-uv"):
         assert f"*{anchor}" in floor_job, anchor
 
-    assert workflow.count(writer) == 5
+    assert workflow.count(writer) == 4
     assert f"{writer} --output netbox/configuration.py --plugin netbox_kea\n" in floor_job
     assert f"{writer} --output netbox/configuration.py --plugin netbox_kea\n" in unit_test_job
     assert f"{writer} --output netbox/configuration.py --plugin netbox_kea --plugin netbox_dhcp\n" in dhcp_plugin_job
@@ -720,7 +721,6 @@ def test_database_jobs_use_the_shared_ci_configuration_writer():
         f"{writer} --output netbox/configuration.py --plugin netbox_kea --plugin netbox_dhcp --branching\n"
         in branching_job
     )
-    assert f"{writer} --output netbox/configuration.py --plugin netbox_kea --branching\n" in branching_job
     assert "cat > netbox/configuration.py" not in workflow
 
 
@@ -792,22 +792,11 @@ def test_branching_job_cannot_pass_with_the_branching_tests_skipped():
     job = yaml.safe_load(workflow)["jobs"]["branching-test"]
     runs = [step for step in job["steps"] if "run" in step]
     install = next(step["run"] for step in runs if "uv pip install" in step["run"])
-    test_steps = [step for step in runs if "pytest" in step["run"]]
-    test_step = next(
-        step
-        for step in test_steps
-        if re.search(r"/netbox_kea/tests/test_dhcp_mapping_recovery\.py(?:\s|$)", step["run"])
-    )
-    optional_step = next(step for step in test_steps if "::OptionalMappingReplayTest" in step["run"])
+    (test_step,) = [step for step in runs if "pytest" in step["run"]]
 
     assert "-r .github/requirements-dhcp.txt" in install
     assert "-r .github/requirements-branching.txt" in install
-    assert len(test_steps) == 2
-    assert all(step["env"]["NETBOX_KEA_REQUIRE_BRANCHING"] == "1" for step in test_steps)
-    assert test_step["env"]["TEST_DB_NAME"] != optional_step["env"]["TEST_DB_NAME"]
-    assert "::TestOptionalMetadataCoordination" in optional_step["run"]
-    assert "--plugin netbox_kea --branching" in optional_step["run"]
-    assert "--plugin netbox_dhcp" not in optional_step["run"]
+    assert test_step["env"]["NETBOX_KEA_REQUIRE_BRANCHING"] == "1"
     assert re.search(r"/netbox_kea/tests/test_branching\.py(?:\s|$)", test_step["run"])
     assert job["permissions"] == {"contents": "read"}
     source = (REPOSITORY_ROOT / "netbox_kea/tests/test_branching.py").read_text()
@@ -2869,7 +2858,7 @@ def test_user_preference_reset_uses_the_browser_login_identity(settings, cookie_
         def _response(self, response, fail_on_status_code):
             result = requests.Response()
             result.status_code = response.status_code
-            result._content = response.content
+            result.raw = io.BytesIO(response.content)
             if fail_on_status_code:
                 result.raise_for_status()
             return result

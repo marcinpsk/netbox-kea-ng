@@ -25,7 +25,7 @@ from django.urls import reverse
 from netaddr import IPNetwork
 from users.models import ObjectPermission
 
-from netbox_kea import dhcp_mapping_lifecycle, sync_run_result
+from netbox_kea import sync_run_result
 from netbox_kea.kea import KeaClient
 from netbox_kea.models import (
     DhcpIntegrationConfig,
@@ -42,7 +42,7 @@ from netbox_kea.sync_run_result import SyncCounts, SyncRunResult
 from .kea_stub import stub_kea
 
 if TYPE_CHECKING:
-    from django.test.client import _MonkeyPatchedWSGIResponse
+    from django.http import HttpResponseBase
 
     from netbox_kea.constants import Family
     from netbox_kea.subnet_catalogue import CatalogueSnapshot, CompleteCatalogueSnapshot
@@ -101,21 +101,11 @@ class without_dhcp_plugin(TestContextDecorator):
     def enable(self) -> None:
         self.installed = apps.app_configs
         apps.app_configs = {label: config for label, config in self.installed.items() if label != "netbox_dhcp"}
-        _clear_registry_caches()
+        apps.clear_cache()
 
     def disable(self) -> None:
         apps.app_configs = self.installed
-        _clear_registry_caches()
-
-
-def _clear_registry_caches() -> None:
-    """Clear the app registry and the model sets that dhcp_mapping_lifecycle derives from it, and restore its guards."""
-    apps.clear_cache()
-    for value in vars(dhcp_mapping_lifecycle).values():
-        if hasattr(value, "cache_clear"):
-            value.cache_clear()
-    # apps.clear_cache() builds new managers without the mapping boundary querysets.
-    dhcp_mapping_lifecycle.ensure_boundaries()
+        apps.clear_cache()
 
 
 def with_kea_client_config(**values) -> SettingsRowOverride:
@@ -325,6 +315,46 @@ def linked_dhcp_targets(server):
     )
 
 
+@contextmanager
+def mac_deleted_before_commit(mac_address: str) -> Iterator[list]:
+    """Create a MAC address, and delete it in another session after the import saves a Reservation that uses it.
+
+    The import transaction then fails at its COMMIT on the deferred foreign key (SQLSTATE 23503). Yield the pks of
+    the Reservations that lost the MAC address. Use it in a ``TransactionTestCase`` only: a test transaction defers
+    the check to its own end.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    from dcim.models import MACAddress
+    from django.db import connections, transaction
+    from django.db.models.signals import post_save
+
+    host_reservation = apps.get_model("netbox_dhcp", "HostReservation")
+    mac = MACAddress.objects.create(mac_address=mac_address)
+    doomed: list[int] = []
+
+    def delete_in_another_session() -> None:
+        try:
+            with transaction.atomic():
+                MACAddress.objects.get(pk=mac.pk).delete()
+        finally:
+            connections.close_all()
+
+    def delete_the_referenced_mac(sender, instance, created, **kwargs) -> None:
+        if created and instance.hw_address_id == mac.pk and not doomed:
+            doomed.append(instance.pk)
+            worker.submit(delete_in_another_session).result(timeout=20)
+
+    with ThreadPoolExecutor(1) as worker:
+        post_save.connect(delete_the_referenced_mac, sender=host_reservation, weak=False)
+        try:
+            yield doomed
+        finally:
+            post_save.disconnect(delete_the_referenced_mac, sender=host_reservation)
+    if MACAddress.objects.filter(pk=mac.pk).exists():
+        raise AssertionError("The import saved no Reservation with the MAC address, so nothing deleted it.")
+
+
 _INT_PK_RE = re.compile(r"/servers/(\d+)/")
 
 
@@ -499,7 +529,7 @@ def _sync_page_urls(server: Server) -> tuple[str, str, str]:
     )
 
 
-def _get_with_writes(client: Client, url: str) -> tuple["_MonkeyPatchedWSGIResponse", list[str]]:
+def _get_with_writes(client: Client, url: str) -> tuple["HttpResponseBase", list[str]]:
     """GET ``url`` and return the response with each INSERT, UPDATE or DELETE statement it ran."""
     with CaptureQueriesContext(connection) as captured:
         response = client.get(url)
@@ -571,16 +601,15 @@ class _ViewTestBase(TestCase):
         )
 
     def _make_request(self):
-        """Return a RequestFactory request pre-loaded with a FallbackStorage message backend."""
-        from django.contrib.messages.storage.fallback import FallbackStorage
+        """Return a RequestFactory request with the session and the message storage that the middleware gives it."""
+        from django.contrib.messages.middleware import MessageMiddleware
+        from django.contrib.sessions.middleware import SessionMiddleware
         from django.test import RequestFactory
 
-        factory = RequestFactory()
-        request = factory.get("/")
+        request = RequestFactory().get("/")
         request.user = self.user
-        request.session = "session"
-        storage = FallbackStorage(request)
-        request._messages = storage
+        SessionMiddleware(lambda request: None).process_request(request)
+        MessageMiddleware(lambda request: None).process_request(request)
         return request
 
     @staticmethod

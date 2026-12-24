@@ -26,6 +26,7 @@ from .dhcp_import_fields import managed_fields
 from .dhcp_import_mappings import mapped_target, mark_options_mapped, observe_mapping
 from .dhcp_import_plan import planned_subtree
 from .dhcp_import_report import REASON_OUTCOME, Capability, ImportEntry, Kind, Outcome, Reason, written
+from .dhcp_import_summary import ImportRefused
 
 if TYPE_CHECKING:
     from ..models import Server
@@ -241,8 +242,8 @@ def write_row(adapter: RowAdapter) -> Any:
     With a late outcome, return a :class:`LateOutcome` and record no created or updated entry. The written store of
     the run holds the row. When the object is not written, each descendant in its planned subtree has an entry and a
     result in the store too. The failure table: an ``EventDispatchError``, a ``ManagedFieldsMismatch`` or a
-    ``WriteOrderError`` fails the run; a ``ValidationError`` gives the messages of the plugin; any other error gives a
-    write failure, and the server log holds it.
+    ``WriteOrderError`` fails the run; an ``ImportRefused`` refuses the family; a ``ValidationError`` gives the messages
+    of the plugin; any other error gives a write failure, and the server log holds it.
     """
     scope, key = adapter.scope, adapter.key
     path = key.path(scope.family)
@@ -262,11 +263,10 @@ def write_row(adapter: RowAdapter) -> Any:
                     before = adapter.state(row)
                 extra = adapter.adoption_fields(row) if adopted else {}
                 outcome = _write_child(row, created, adapter, extra, before.relations if before is not None else None)
-                observe_mapping(scope.server, scope.family, row, _source(key))
                 diagnostics = adapter.diagnostics(row)
     except event_scope.EventDispatchError:
         raise
-    except (ManagedFieldsMismatch, WriteOrderError):
+    except (ManagedFieldsMismatch, WriteOrderError, ImportRefused):
         raise
     except ValidationError as error:
         result = NotWritten(adapter.refused_reason, f"The DHCP plugin refuses it: {' '.join(error.messages)}")
@@ -342,18 +342,23 @@ def adopt_options(
 def _write_child(
     row, created: bool, adapter: RowAdapter, extra: dict, current: Mapping[str, frozenset[int]] | None
 ) -> Outcome | None:
-    """Write the managed fields, the *extra* fields and the relations of a DHCP plugin *row*. Return its outcome.
+    """Write the mapping, the managed fields, the *extra* fields and the relations of a DHCP plugin *row*.
 
-    *current* holds the related rows that the caller already read. The outcome is ``None`` for a row that did not
+    *current* holds the related rows that the caller already read. The returned outcome is ``None`` for a row that did not
     change. With a late outcome the caller writes more of the row, so an existing row takes its change-log snapshot
     also when this write changes nothing.
     """
-    capabilities = adapter.scope.capabilities
+    scope, source = adapter.scope, _source(adapter.key)
+    capabilities = scope.capabilities
+    if not created:
+        # The row lock comes before the save, which would insert a deleted row again.
+        observe_mapping(scope.server, scope.family, row, source)
     fields = adapter.fields(row)
     relations = relation_changes(row, adapter.relations(row), current)
     changes: dict = {}
     if created:
         _create_row(row, fields, capabilities)
+        observe_mapping(scope.server, scope.family, row, source)
     elif changes := {
         **managed_changes(row, fields, capabilities),
         **{name: value for name, value in extra.items() if getattr(row, name) != value},

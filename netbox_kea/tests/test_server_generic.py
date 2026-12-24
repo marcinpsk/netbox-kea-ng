@@ -17,6 +17,7 @@ runs without Kea requests.
 from __future__ import annotations
 
 from django.test import override_settings
+from django.urls import resolve, reverse
 from utilities.testing import APIViewTestCases, ViewTestCases, create_tags, post_data
 
 from netbox_kea.models import Server
@@ -25,6 +26,10 @@ from .kea_stub import stub_kea
 from .utils import _grant, with_kea_client_config
 
 _VERSION_OK = {"result": 0, "arguments": {"extended": "3.2.0"}}
+
+
+def _server_url(action: str, server: Server) -> str:
+    return reverse(f"plugins:netbox_kea:server_{action}", kwargs={"pk": server.pk})
 
 
 class _ServerGenericTestMixin:
@@ -42,14 +47,11 @@ class _ServerGenericTestMixin:
 
 
 @with_kea_client_config(lease_query_max_unpaged_leases=0)
+@override_settings(ROOT_URLCONF="netbox_kea.tests.server_generic_urls")
 class ServerViewTestCase(_ServerGenericTestMixin, ViewTestCases.PrimaryObjectViewTestCase):
     """Standard object views for Server: get/list/create/edit/delete, changelog, bulk import/edit/delete."""
 
     model = Server
-
-    def _get_base_url(self):
-        # Plugin views live under the ``plugins:`` namespace.
-        return f"plugins:{self.model._meta.app_label}:{self.model._meta.model_name}_{{}}"
 
     @classmethod
     def setUpTestData(cls):
@@ -96,55 +98,65 @@ class ServerViewTestCase(_ServerGenericTestMixin, ViewTestCases.PrimaryObjectVie
             "has_control_agent": False,
         }
 
+    def test_the_url_alias_names_the_plugin_paths(self):
+        """The ``netbox_kea`` alias reverses to the plugin paths, and a request still resolves to the plugin name."""
+        server = Server.objects.first()
+        self.assertEqual(reverse("netbox_kea:server_list"), reverse("plugins:netbox_kea:server_list"))
+        for action in ("edit", "delete", "changelog"):
+            with self.subTest(action=action):
+                url = reverse(f"netbox_kea:server_{action}", kwargs={"pk": server.pk})
+                self.assertEqual(url, _server_url(action, server))
+                self.assertEqual(resolve(url).namespace, "plugins:netbox_kea")
+
     def test_get_object_without_permission(self):
         """The Server access gate answers 404 for a Server that the user may not view (ADR 0016), not NetBox's 403."""
-        instance = self._get_queryset().first()
+        instance = Server.objects.first()
 
         self.assertHttpStatus(self.client.get(instance.get_absolute_url()), 404)
 
     def test_edit_object_without_permission(self):
         """A Server that the user may not view is 404 on the edit route too (ADR 0016)."""
-        instance = self._get_queryset().first()
-        url = self._get_url("edit", instance)
+        instance = Server.objects.first()
+        url = _server_url("edit", instance)
 
         self.assertHttpStatus(self.client.get(url), 404)
         self.assertHttpStatus(self.client.post(url, post_data(self.form_data)), 404)
 
     def test_delete_object_without_permission(self):
         """A Server that the user may not view is 404 on the delete route too (ADR 0016)."""
-        instance = self._get_queryset().first()
-        url = self._get_url("delete", instance)
+        instance = Server.objects.first()
+        url = _server_url("delete", instance)
 
         self.assertHttpStatus(self.client.get(url), 404)
         self.assertHttpStatus(self.client.post(url, post_data({"confirm": True})), 404)
-        self.assertTrue(self._get_queryset().filter(pk=instance.pk).exists())
+        self.assertTrue(Server.objects.filter(pk=instance.pk).exists())
 
     @override_settings(EXEMPT_VIEW_PERMISSIONS=["*"])
     def test_edit_object_with_constrained_permission(self):
         """A viewable Server outside the change grant is 403, not NetBox's 404 (ADR 0016)."""
-        permitted, other = self._get_queryset().all()[:2]
+        permitted, other = Server.objects.all()[:2]
         _grant([Server], ["change"], user=self.user, constraints={"pk": permitted.pk})
 
-        self.assertHttpStatus(self.client.get(self._get_url("edit", permitted)), 200)
-        self.assertHttpStatus(self.client.get(self._get_url("edit", other)), 403)
-        self.assertHttpStatus(self.client.post(self._get_url("edit", permitted), post_data(self.form_data)), 302)
+        self.assertHttpStatus(self.client.get(_server_url("edit", permitted)), 200)
+        self.assertHttpStatus(self.client.get(_server_url("edit", other)), 403)
+        self.assertHttpStatus(self.client.post(_server_url("edit", permitted), post_data(self.form_data)), 302)
         self.assertInstanceEqual(
-            self._get_queryset().get(pk=permitted.pk), self.form_data, exclude=self.validation_excluded_fields
+            Server.objects.get(pk=permitted.pk), self.form_data, exclude=self.validation_excluded_fields
         )
-        self.assertHttpStatus(self.client.post(self._get_url("edit", other), post_data(self.form_data)), 403)
+        self.assertHttpStatus(self.client.post(_server_url("edit", other), post_data(self.form_data)), 403)
 
     @override_settings(EXEMPT_VIEW_PERMISSIONS=["*"])
     def test_delete_object_with_constrained_permission(self):
         """A viewable Server outside the delete grant is 403, not NetBox's 404 (ADR 0016)."""
-        permitted, other = self._get_queryset().all()[:2]
+        permitted, other = Server.objects.all()[:2]
         _grant([Server], ["delete"], user=self.user, constraints={"pk": permitted.pk})
 
-        self.assertHttpStatus(self.client.get(self._get_url("delete", permitted)), 200)
-        self.assertHttpStatus(self.client.get(self._get_url("delete", other)), 403)
-        self.assertHttpStatus(self.client.post(self._get_url("delete", permitted), post_data({"confirm": True})), 302)
-        self.assertFalse(self._get_queryset().filter(pk=permitted.pk).exists())
-        self.assertHttpStatus(self.client.post(self._get_url("delete", other), post_data({"confirm": True})), 403)
-        self.assertTrue(self._get_queryset().filter(pk=other.pk).exists())
+        self.assertHttpStatus(self.client.get(_server_url("delete", permitted)), 200)
+        self.assertHttpStatus(self.client.get(_server_url("delete", other)), 403)
+        self.assertHttpStatus(self.client.post(_server_url("delete", permitted), post_data({"confirm": True})), 302)
+        self.assertFalse(Server.objects.filter(pk=permitted.pk).exists())
+        self.assertHttpStatus(self.client.post(_server_url("delete", other), post_data({"confirm": True})), 403)
+        self.assertTrue(Server.objects.filter(pk=other.pk).exists())
 
 
 @with_kea_client_config(lease_query_max_unpaged_leases=0)
