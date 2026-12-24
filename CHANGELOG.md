@@ -13,6 +13,42 @@ forked, and predate its conventional-commit history.
 
 <!-- version list -->
 
+## v3.15.3 (2026-12-24)
+
+### Bug Fixes
+
+- Lock an existing DHCP plugin row before the DHCP Import saves it
+  ([`251210e`](https://github.com/marcinpsk/netbox-kea-ng/commit/251210e0a2536caf311d97512b1505c786f1ed31))
+
+- Refuse the DHCP Import when a Subnet that holds a wanted ID is deleted
+  ([`7f4c9c7`](https://github.com/marcinpsk/netbox-kea-ng/commit/7f4c9c77b96ac8b865193d158cc2d73a48919a10))
+
+### Chores
+
+- **deps**: Bump the github-actions group with 3 updates
+  ([`c627d72`](https://github.com/marcinpsk/netbox-kea-ng/commit/c627d72700a5df32ba267c5be4614d5660d5b13d))
+
+- **deps-dev**: Bump markdown from 3.11 to 3.11.4
+  ([`c77c1a1`](https://github.com/marcinpsk/netbox-kea-ng/commit/c77c1a14e35048832957fb620a1899198da0c27f))
+
+- **deps-dev**: Bump pymdown-extensions from 12.1 to 14.0
+  ([`2f68b7a`](https://github.com/marcinpsk/netbox-kea-ng/commit/2f68b7a22681cc72dde83fe96af4b6e09bbdd725))
+
+- **deps-dev**: Bump pytest-xdist from 3.8.0 to 3.9.0
+  ([`e4af39f`](https://github.com/marcinpsk/netbox-kea-ng/commit/e4af39f8d0322462075564235be24f0ae587a974))
+
+- **deps-dev**: Bump types-pyyaml
+  ([`e03454b`](https://github.com/marcinpsk/netbox-kea-ng/commit/e03454b55025218b4766845d5c3981bdf569b718))
+
+- **opengrep**: Allow getattr() of an own attribute with a listed private name
+  ([`250e626`](https://github.com/marcinpsk/netbox-kea-ng/commit/250e626238574e2275d3d0a3d37afc48b47ca96a))
+
+### Testing
+
+- Give the mapping index plan test enough rows to have one cheapest index
+  ([`4b7c3c9`](https://github.com/marcinpsk/netbox-kea-ng/commit/4b7c3c9e7aed1c3ae78e546ebda2d3d94f8ede36))
+
+
 ## v3.15.2 (2026-12-19)
 
 ### Bug Fixes
