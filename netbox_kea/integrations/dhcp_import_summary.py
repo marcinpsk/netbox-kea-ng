@@ -3,6 +3,7 @@
 """The result of one ``(server, family)`` DHCP Import: its entries, IPAM ownership outcomes and warnings.
 
 Every DHCP fact count of :class:`ImportSummary` is a count of its entries, so nothing is counted without an entry.
+:class:`ImportRefused` and :class:`ImportEventsNotDispatched` are the two results that stop a run.
 """
 
 from __future__ import annotations
@@ -11,7 +12,9 @@ import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from .. import kea_paths
+from utilities.exceptions import AbortRequest
+
+from .. import event_scope, kea_paths
 from .dhcp_import_ownership import ImportOwnership
 from .dhcp_import_report import ImportEntry, Kind, Outcome, Reason
 
@@ -19,6 +22,18 @@ if TYPE_CHECKING:
     from ..ipam_upgrade_barrier import ObservationCoverage
 
 logger = logging.getLogger(__name__)
+
+
+class ImportRefused(AbortRequest):
+    """The DHCP Import refused a run or the apply of a family. It changed nothing, and the operator can run it again."""
+
+
+class ImportEventsNotDispatched(event_scope.EventDispatchError):
+    """The import of one family committed, and NetBox could not dispatch its events. It keeps the import summary."""
+
+    def __init__(self, summary: ImportSummary) -> None:
+        super().__init__("NetBox could not dispatch the events of a committed DHCP-plugin import")
+        self.summary = summary
 
 
 class Count:

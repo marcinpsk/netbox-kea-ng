@@ -248,21 +248,6 @@ jobs:
           uv pip install --system -e . \
             -r .github/requirements-dhcp.txt -r .github/requirements-branching.txt
 
-      - name: Verify native replay without the DHCP plugin
-        working-directory: netbox/netbox
-        env:
-          TEST_DB_NAME: test_netbox_kea_branching_without_dhcp_ci
-          TEST_REDIS_HOST: localhost
-          NETBOX_KEA_REQUIRE_BRANCHING: "1"
-        run: |
-          python "${{ github.workspace }}/scripts/write_netbox_ci_configuration.py" \
-            --output netbox/configuration.py --plugin netbox_kea --branching
-          pytest ${{ github.workspace }}/netbox_kea/tests/test_branching.py::OptionalMappingReplayTest \
-            ${{ github.workspace }}/netbox_kea/tests/test_integration_dhcp_plugin.py::TestOptionalMetadataCoordination \
-            --override-ini="DJANGO_SETTINGS_MODULE=netbox_kea.tests.isolated_settings" \
-            --override-ini="pythonpath=${{ github.workspace }}/netbox/netbox" \
-            -n auto --maxschedchunk=1 --reuse-db --no-header -q
-
       - name: Set up NetBox configuration
         working-directory: netbox/netbox
         run: |
@@ -270,6 +255,7 @@ jobs:
             --output netbox/configuration.py --plugin netbox_kea --plugin netbox_dhcp --branching
 
       # NETBOX_KEA_REQUIRE_BRANCHING=1 makes test_branching.py fail, not skip, without netbox-branching.
+      # test_foreign_private_overrides.py scans the test classes of test_branching.py only here.
       - name: Run netbox-branching tests
         working-directory: netbox/netbox
         env:
@@ -278,7 +264,7 @@ jobs:
           NETBOX_KEA_REQUIRE_BRANCHING: "1"
         run: |
           pytest ${{ github.workspace }}/netbox_kea/tests/test_branching.py \
-            ${{ github.workspace }}/netbox_kea/tests/test_dhcp_mapping_recovery.py \
+            ${{ github.workspace }}/netbox_kea/tests/test_foreign_private_overrides.py \
             --override-ini="DJANGO_SETTINGS_MODULE=netbox_kea.tests.isolated_settings" \
             --override-ini="pythonpath=${{ github.workspace }}/netbox/netbox" \
             -n auto \

@@ -4,7 +4,7 @@
 
 The read step is the only one that talks to Kea. :func:`.dhcp_plugin.import_server_config` builds the pure plan of
 one family (:mod:`.dhcp_import_plan`) and applies it (:func:`.dhcp_plugin.apply_plan`), which writes NetBox and the
-DHCP plugin and holds the mapping lock once per family. Each run then stores its result (:func:`store_run`).
+DHCP plugin in one transaction per family. Each run then stores its result (:func:`store_run`).
 """
 
 from __future__ import annotations
@@ -24,14 +24,13 @@ from packaging.version import InvalidVersion, Version
 
 from .. import event_scope, kea_paths, server_configuration
 from ..constants import Family
-from ..dhcp_mapping_lifecycle import ImportEventsNotDispatched, MetadataBusy
 from ..ipam_upgrade_barrier import complete_observation
 from ..mappers.kea_to_dhcp import ServerConfigIntent, parse_dhcp_config
 from ..read_failure import ReadFailure, attempt
 from ..server_configuration import ServerConfigurationSnapshot
 from . import dhcp_plugin
 from .dhcp_import_report import ImportEntry, Kind, Reason, not_written
-from .dhcp_import_summary import ImportSummary
+from .dhcp_import_summary import ImportEventsNotDispatched, ImportRefused, ImportSummary
 from .dhcp_plugin_capabilities import PLUGIN_APP_LABEL
 
 if TYPE_CHECKING:
@@ -57,7 +56,7 @@ _IMPORT_RUNNING = "Another DHCP Import of this Server is running. Nothing change
 REQUIRED_PLUGIN_VERSION = "0.2.0"
 
 
-class ImportRunning(MetadataBusy):
+class ImportRunning(ImportRefused):
     """Another DHCP Import of the Server holds its import lock. The run read nothing and changed nothing."""
 
 
@@ -214,7 +213,7 @@ def run_dhcp_plugin_import(server: Server, trigger: DhcpImportTrigger) -> list[t
     Raises:
         UnsupportedPluginVersion: Before any Kea read, when the installed netbox-plugin-dhcp is too old.
         ImportRunning: Before any Kea read, when another run of the Server holds the lock.
-        MetadataBusy: When the mapping coordination refuses the apply of a family, after its result is stored.
+        ImportRefused: When the COMMIT of a family finds a reference to a deleted object, after its result is stored.
 
     """
     require_supported_plugin()

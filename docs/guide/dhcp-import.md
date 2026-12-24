@@ -140,8 +140,9 @@ creates a new DHCP Option and removes the old one. When the definition of an opt
 `option-def` to a client class, the Option keeps its row and binds to the new definition.
 
 A DHCP Option that you add to an imported object has no mapping. The run does not change it and does not remove it.
-A Kea option without a mapped Option gets a new DHCP Option. Only the upgrade is an exception. Each imported object
-takes the Options without a mapping once: on the first run that reaches it after the upgrade. Then a Kea option
+A Kea option without a mapped Option gets a new DHCP Option. A new mapping of its object is the exception: on the
+first run after the upgrade, and on the first run that maps an object again, for example one that a branch revert
+restored without its mapping. Such an object takes the Options without a mapping once. Then a Kea option
 without a mapped Option takes an Option without a mapping of the same object. It takes one with the same space, code
 and client classes first. Then it takes one with the same space and code, for example one that an earlier release
 wrote without classes. The run maps each Option that it takes before it writes it, so a write that fails keeps the
@@ -151,9 +152,9 @@ custom Option Definition that failed to write, or for a client class that Kea de
 the run does not record it, and the next run takes Options without a mapping again. The global configuration, client classes,
 Shared Networks, Subnets, Pools, delegated-prefix Pools and Reservations take them this way. A run that cannot read the
 Reservations does not reach them, so a later run that reads them maps their Options.
-A branch revert keeps the fact that the Options of an object are mapped, as main recorded it. When change log retention
-has removed the change log entry of the merge, the revert restores that fact from the branch, so the restored object can
-take Options without a mapping again.
+A branch revert of a merged delete restores an object without its mapping (see [netbox-branching](branching.md)).
+A new mapping of a parent takes its Options without a mapping once, when their dependencies resolve, as above. A
+restored Option that no mapping takes stays as an Option without a mapping.
 
 A mapping has no length limit. So a DHCP Option with many long client class names also has a mapping, and a run
 updates and removes it as any other DHCP Option.

@@ -727,8 +727,15 @@ class TestKeaDhcpLinkIdentity(TestCase):
         }
         for object_id, (kind, subnet_id, identity) in enumerate(shapes.values(), start=1):
             self._link(kind, object_id=object_id, kea_subnet_id=subnet_id, kea_identity=identity).save()
+        # On a few rows each index has the same cost, so the planner can also take the index of the Server.
+        KeaDhcpLink.objects.bulk_create(
+            self._link(
+                "option", object_id=number, kea_subnet_id=7 if number % 2 else None, kea_identity=f"other-{number}"
+            )
+            for number in range(100, 500)
+        )
         with connection.cursor() as cursor:
-            # The table is small, so only a plan without a sequential scan shows that the index fits the query.
+            cursor.execute("ANALYZE netbox_kea_keadhcplink")
             cursor.execute("SET LOCAL enable_seqscan = off")
         for index, (kind, subnet_id, identity) in shapes.items():
             with self.subTest(index):
@@ -833,18 +840,6 @@ class TestMigrationState(TestCase):
 
 class _MigrationTestCase(TransactionTestCase):
     """Base for tests that move the netbox_kea schema and data between migrations."""
-
-    def _fixture_teardown(self):
-        """Flush cross-plugin foreign keys while preserving normal post-migrate setup."""
-        for database in self._databases_names(include_mirrors=False):
-            call_command(
-                "flush",
-                verbosity=0,
-                interactive=False,
-                database=database,
-                reset_sequences=False,
-                allow_cascade=True,
-            )
 
     def _migrate_to(self, name):
         """Move the netbox_kea schema to *name*, and back to the newest migration at cleanup."""

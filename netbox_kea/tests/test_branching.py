@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Marcin Zieba <marcinpsk@gmail.com>
 # SPDX-License-Identifier: Apache-2.0
-"""Only DHCP Import Mappings follow branches; other plugin rows stay in main (ADRs 0007 and 0008).
+"""Every plugin row stays in main, DHCP Import Mappings included (ADRs 0007 and 0017).
 
 The CI branching job sets NETBOX_KEA_REQUIRE_BRANCHING=1, so this module fails instead of
 skipping when netbox-branching is not an installed app.
@@ -15,10 +15,8 @@ from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
-from datetime import timedelta
 from ipaddress import ip_address
 from pathlib import Path
-from threading import Event
 from typing import Any
 from urllib.parse import urlencode, urljoin, urlsplit
 
@@ -46,8 +44,7 @@ from django.contrib.auth import get_user_model  # noqa: E402
 from django.contrib.contenttypes.models import ContentType  # noqa: E402
 from django.core.cache import cache  # noqa: E402
 from django.core.management import call_command  # noqa: E402
-from django.core.signals import request_finished  # noqa: E402
-from django.db import connection, connections, models, router, transaction  # noqa: E402
+from django.db import IntegrityError, connection, connections, models, router, transaction  # noqa: E402
 from django.db.migrations import RunPython, RunSQL, SeparateDatabaseAndState  # noqa: E402
 from django.db.migrations.loader import MigrationLoader  # noqa: E402
 from django.db.migrations.operations.base import Operation  # noqa: E402
@@ -65,13 +62,10 @@ from django.urls import (  # noqa: E402
     reverse,
     set_script_prefix,
 )
-from django.utils import timezone  # noqa: E402
 from django.utils.html import escape  # noqa: E402
-from extras.models import Tag  # noqa: E402
 from ipam.models import VRF, IPAddress, IPRange, Prefix  # noqa: E402
 from netaddr import IPNetwork  # noqa: E402
 from netbox.context_managers import event_tracking  # noqa: E402
-from netbox_branching import utilities as branching_utilities  # noqa: E402
 from netbox_branching.choices import BranchStatusChoices  # noqa: E402
 from netbox_branching.constants import BRANCH_HEADER, COOKIE_NAME, QUERY_PARAM  # noqa: E402
 from netbox_branching.models import Branch  # noqa: E402
@@ -79,7 +73,7 @@ from netbox_branching.utilities import activate_branch, supports_branching  # no
 from rest_framework.permissions import SAFE_METHODS  # noqa: E402
 from utilities.exceptions import AbortRequest  # noqa: E402
 
-from netbox_kea import display_cache  # noqa: E402
+from netbox_kea import display_cache, event_scope  # noqa: E402
 from netbox_kea.jobs import KeaIpamSyncJob  # noqa: E402
 from netbox_kea.kea import KeaCommand, KeaException  # noqa: E402
 from netbox_kea.models import (  # noqa: E402
@@ -212,17 +206,17 @@ def _guard_failures(rule_models: Sequence[type[models.Model]], pinned: frozenset
 
 
 class BranchabilityPinTest(SimpleTestCase):
-    """Guard 2: pin main-only relations and the one branchable plugin model."""
+    """Guard 2: pin the main-only relations, and keep every plugin model in main."""
 
     def test_the_relations_that_a_delete_in_a_branch_reaches_are_the_pinned_set(self):
         failures = _guard_failures(_rule_models(), EXPOSED_RELATIONS)
 
         self.assertEqual(failures, [], "\n".join(failures))
 
-    def test_netbox_branching_branches_only_dhcp_import_mappings(self):
+    def test_netbox_branching_keeps_every_plugin_model_in_main(self):
         for model in _plugin_models():
             with self.subTest(model=model._meta.label):
-                self.assertIs(supports_branching(model), model is KeaDhcpLink)
+                self.assertIs(supports_branching(model), False)
 
     def test_the_rule_reads_every_plugin_model(self):
         self.assertEqual(
@@ -309,11 +303,12 @@ class BranchabilityGuardProbeTest(SimpleTestCase):
 class ResolverTest(SimpleTestCase):
     """The resolver answers for plugin models only, also for the historical models of a migration."""
 
-    def test_the_resolver_is_registered_once(self):
-        self.assertEqual(branching_utilities._branching_resolvers.count(branching.is_branchable), 1)
-
     def test_the_resolver_defers_for_other_apps(self):
         self.assertIsNone(branching.is_branchable(VRF))
+
+    def test_the_resolver_keeps_dhcp_import_mappings_in_main(self):
+        self.assertIs(branching.is_branchable(KeaDhcpLink), False)
+        self.assertFalse(supports_branching(KeaDhcpLink))
 
     def test_the_resolver_keeps_a_change_logged_server_in_main(self):
         self.assertFalse(branching.is_branchable(Server))
@@ -444,14 +439,6 @@ class MigrationFakeOnBranchTest(SimpleTestCase):
                     "attribute fake_on_branch = True, or branch migrate runs it through the branch connection.",
                 )
 
-    def test_netbox_branching_fakes_every_plugin_migration(self):
-        # The private decision function of branch migrate: it reads the module attribute first.
-        from netbox_branching.models.branches import _fake_for_branch
-
-        for migration in self._migrations():
-            with self.subTest(migration=migration.name):
-                self.assertIs(_fake_for_branch(migration), True)
-
 
 def _provisioned_branch(test: TransactionTestCase, name: str) -> Branch:
     branch = Branch(name=name)
@@ -482,40 +469,20 @@ class BranchConnectionCleanupTest(TransactionTestCase):
             self.assertIsNone(cursor.fetchone())
 
 
-class OptionalMappingReplayTest(TransactionTestCase):
-    def test_native_merge_and_revert_do_not_acquire_the_mapping_lock_without_dhcp(self):
-        from netbox_kea.dhcp_mapping_lifecycle import METADATA_LOCK
+class ConnectionAliasesTest(TransactionTestCase):
+    """event_scope sees the configured connections and the connection of the active branch (ADR 0017)."""
 
-        if apps.is_installed("netbox_dhcp"):
-            self.skipTest("This profile verifies native replay without DHCP targets")
-        user = get_user_model().objects.create_superuser("ordinary-native-replay-admin")
-        for strategy in ("squash", "iterative"):
-            with self.subTest(strategy=strategy):
-                vrf = VRF.objects.create(name=f"ordinary native {strategy}", description="original")
-                branch = _provisioned_branch(self, f"ordinary native {strategy}")
-                branch.merge_strategy = strategy
-                branch.save(provision=False)
-                with activate_branch(branch), event_tracking(_change_request(user)):
-                    local = VRF.objects.get(pk=vrf.pk)
-                    local.snapshot()
-                    local.description = "branch edit"
-                    local.save()
-                holder = connection.Database.connect(**connection.get_connection_params())
-                try:
-                    with holder.cursor() as cursor:
-                        cursor.execute("SELECT pg_advisory_lock(%s, %s)", METADATA_LOCK)
-                    with transaction.atomic():
-                        with connection.cursor() as cursor:
-                            cursor.execute("SELECT pg_try_advisory_xact_lock(%s, %s)", METADATA_LOCK)
-                            self.assertFalse(cursor.fetchone()[0])
-                        branch.merge(user=user)
-                        vrf.refresh_from_db()
-                        self.assertEqual(vrf.description, "branch edit")
-                        branch.revert(user=user)
-                        vrf.refresh_from_db()
-                        self.assertEqual(vrf.description, "original")
-                finally:
-                    holder.close()
+    def test_only_a_transaction_of_the_active_branch_connection_counts(self):
+        branch = _provisioned_branch(self, "connection aliases")
+
+        self.assertEqual(branching.connection_aliases(), set(connections))
+        with activate_branch(branch):
+            self.assertEqual(branching.connection_aliases(), {*connections, branch.connection_name})
+            with transaction.atomic(using=branch.connection_name):
+                self.assertTrue(event_scope.in_transaction())
+        # Accepted limit: an open transaction of a branch that is not active is not seen.
+        with transaction.atomic(using=branch.connection_name):
+            self.assertFalse(event_scope.in_transaction())
 
 
 @override_settings(EVENTS_PIPELINE=["netbox_kea.tests.utils.record_dispatched_events"])
@@ -552,7 +519,7 @@ class NativeMergeEventsTest(TransactionTestCase):
 
 
 class ProvisionedBranchTest(TransactionTestCase):
-    """A fresh branch copies DHCP Import Mappings and reads other plugin rows from main."""
+    """A branch copies no plugin table and reads every plugin row from main."""
 
     @classmethod
     def setUpClass(cls):
@@ -560,15 +527,15 @@ class ProvisionedBranchTest(TransactionTestCase):
         # A deployment runs migrate after the upgrade, which stores the resolver's answer.
         call_command("migrate", verbosity=0)
 
-    def test_stored_features_enable_branching_only_for_dhcp_import_mappings(self):
+    def test_stored_features_enable_branching_for_no_plugin_model(self):
         for model in _plugin_models():
             with self.subTest(model=model._meta.label):
                 features = ObjectType.objects.get_for_model(model).features
 
-                self.assertEqual("branching" in features, model is KeaDhcpLink)
+                self.assertNotIn("branching", features)
 
-    def test_a_provisioned_branch_copies_only_the_mapping_plugin_table(self):
-        branch = _provisioned_branch(self, "mapping plugin table")
+    def test_a_provisioned_branch_copies_no_plugin_table(self):
+        branch = _provisioned_branch(self, "no plugin table")
         with connection.cursor() as cursor:
             cursor.execute(
                 "SELECT table_name FROM information_schema.tables WHERE table_schema = %s", [branch.schema_name]
@@ -576,7 +543,27 @@ class ProvisionedBranchTest(TransactionTestCase):
             tables = {row[0] for row in cursor.fetchall()}
 
         self.assertIn(VRF._meta.db_table, tables, "the branch copied no table, so the check below reads nothing")
-        self.assertEqual({table for table in tables if table.startswith(f"{APP_LABEL}_")}, {KeaDhcpLink._meta.db_table})
+        self.assertEqual({table for table in tables if table.startswith(f"{APP_LABEL}_")}, set())
+
+    def test_a_branch_reads_mains_mappings_also_with_a_copy_of_their_table(self):
+        server = _make_db_server(name="mapping table copy")
+        link = KeaDhcpLink.objects.create(
+            confirmation=next_confirmation_number(),
+            server=server,
+            family=4,
+            kind="subnet",
+            kea_subnet_id=7,
+            object_type=ContentType.objects.get_for_model(VRF),
+            object_id=1,
+        )
+        branch = _provisioned_branch(self, "mapping table copy")
+        table = KeaDhcpLink._meta.db_table
+        with connection.cursor() as cursor:
+            # An earlier release let netbox-branching copy the mapping table into each new branch.
+            cursor.execute(f'CREATE TABLE "{branch.schema_name}"."{table}" AS TABLE "{table}" WITH NO DATA')
+
+        with activate_branch(branch):
+            self.assertEqual(list(KeaDhcpLink.objects.values_list("pk", flat=True)), [link.pk])
 
     def test_a_server_edited_in_main_after_branch_creation_reads_mains_values_in_the_branch(self):
         server = _make_db_server(name="before-branch", ca_url="https://before.example.com")
@@ -836,7 +823,7 @@ class SourcesHeaderTest(_BranchReadTestCase):
 
     def setUp(self):
         super().setUp()
-        self.sources = f"kea=live; plugin=main; dhcp-import-mappings=branch; branch={self.branch.schema_id}"
+        self.sources = f"kea=live; plugin=main; branch={self.branch.schema_id}"
 
     def test_a_plugin_page_carries_the_sources_header(self):
         self.client.cookies[COOKIE_NAME] = self.branch.schema_id
@@ -879,19 +866,6 @@ class SourcesHeaderTest(_BranchReadTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertNotIn(branching.SOURCES_HEADER, response.headers)
 
-    def test_an_old_branch_read_names_unavailable_mappings(self):
-        with connection.cursor() as cursor:
-            cursor.execute('DROP TABLE "' + self.branch.schema_name + '"."' + KeaDhcpLink._meta.db_table + '"')
-        self.client.cookies[COOKIE_NAME] = self.branch.schema_id
-
-        response = self.client.get(reverse("plugins:netbox_kea:server_list"))
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            response.headers[branching.SOURCES_HEADER],
-            f"kea=live; plugin=main; dhcp-import-mappings=unavailable; branch={self.branch.schema_id}",
-        )
-
 
 _BANNER_TEXT = "netbox-kea refuses live and import changes"
 
@@ -906,7 +880,7 @@ class BranchPageTest(_BranchReadTestCase):
 
         self.assertContains(response, _BANNER_TEXT)
         self.assertContains(response, f"netbox-branching's routing for branch {self.branch.name}")
-        self.assertContains(response, "DHCP Import Mappings follow the selected branch")
+        self.assertContains(response, "IPAM ownership and DHCP Import Mappings come from main")
         self.assertNotContains(response, "DHCP plugin links come from main")
 
     def test_a_plugin_page_on_main_shows_no_banner(self):
@@ -1030,7 +1004,7 @@ def _changed_setting(row: SettingsSingleton) -> dict[str, object]:
 
 
 class DhcpTargetBranchLifecycleTest(TransactionTestCase):
-    """DHCP target deletes remove branch mappings and preserve main until merge."""
+    """A delete of a mapped DHCP target in a branch leaves main's mapping, and a merge deletes both in main (ADR 0017)."""
 
     def setUp(self):
         if not apps.is_installed("netbox_dhcp"):
@@ -1046,9 +1020,8 @@ class DhcpTargetBranchLifecycleTest(TransactionTestCase):
 
     def _delete_and_merge(self, *, queryset):
         link_pks = {link.pk for _, link in self.targets}
-        branch_link_pks = link_pks.copy()
         with activate_branch(self.branch), event_tracking(_change_request(self.user)):
-            for target, link in self.targets:
+            for target, _ in self.targets:
                 with self.subTest(model=target._meta.label, object_id=target.pk):
                     self.assertTrue(supports_branching(type(target)))
                     if queryset:
@@ -1056,8 +1029,8 @@ class DhcpTargetBranchLifecycleTest(TransactionTestCase):
                     else:
                         type(target).objects.get(pk=target.pk).delete()
                     self.assertFalse(type(target).objects.filter(pk=target.pk).exists())
-                    branch_link_pks.remove(link.pk)
-                    self.assertSetEqual(set(KeaDhcpLink.objects.values_list("pk", flat=True)), branch_link_pks)
+                    # The branch reads main's mappings.
+                    self.assertSetEqual(set(KeaDhcpLink.objects.values_list("pk", flat=True)), link_pks)
         for target, _ in self.targets:
             self.assertTrue(type(target).objects.filter(pk=target.pk).exists())
         self.assertSetEqual(set(KeaDhcpLink.objects.values_list("pk", flat=True)), link_pks)
@@ -1070,15 +1043,190 @@ class DhcpTargetBranchLifecycleTest(TransactionTestCase):
             self.assertFalse(type(target).objects.filter(pk=target.pk).exists())
             self.assertFalse(KeaDhcpLink.objects.filter(pk=link.pk).exists())
 
-    def test_target_instance_delete_removes_only_the_branch_mapping(self):
+    def test_an_instance_delete_in_a_branch_keeps_the_main_mapping_until_the_merge(self):
         self._delete_and_merge(queryset=False)
 
-    def test_target_queryset_delete_removes_only_the_branch_mapping(self):
+    def test_a_queryset_delete_in_a_branch_keeps_the_main_mapping_until_the_merge(self):
         self._delete_and_merge(queryset=True)
+
+    def test_a_revert_of_the_merge_restores_each_target_without_its_mapping(self):
+        self._delete_and_merge(queryset=False)
+
+        self.branch.revert(user=self.user)
+
+        self.branch.refresh_from_db()
+        self.assertEqual(self.branch.status, BranchStatusChoices.READY)
+        for target, link in self.targets:
+            with self.subTest(model=target._meta.label, object_id=target.pk):
+                self.assertTrue(type(target).objects.filter(pk=target.pk).exists())
+                self.assertFalse(KeaDhcpLink.objects.filter(pk=link.pk).exists())
+        self.assertFalse(KeaDhcpLink.objects.exists())
+
+
+_REVERTED_SUBNET_ID = 60
+_REVERTED_CONF = {
+    "option-def": [
+        {"name": "site-code", "code": 222, "type": "uint8", "space": "dhcp6"},
+        {"name": "spare-code", "code": 223, "type": "uint8", "space": "dhcp6"},
+    ],
+    "client-classes": [{"name": "voip"}],
+    "subnet6": [
+        {
+            "id": _REVERTED_SUBNET_ID,
+            "subnet": "2001:db8:60::/64",
+            "option-data": [{"code": 222, "data": "7"}],
+            "pools": [{"pool": "2001:db8:60::/120", "option-data": [{"code": 222, "data": "8"}]}],
+            "pd-pools": [{"prefix": "2001:db8:6000::", "prefix-len": 48, "delegated-len": 56}],
+        }
+    ],
+}
+_REVERTED_HOSTS = [
+    {"subnet-id": _REVERTED_SUBNET_ID, "duid": "00:01:00:01:60:60", "ip-addresses": ["2001:db8:60::50"]},
+    {"subnet-id": 0, "duid": "00:01:00:01:60:61"},
+]
+
+
+class RevertedTargetImportTest(TransactionTestCase):
+    """The next import after a revert of a merged target delete (ADR 0017), for each kind that the pinned plugin holds."""
+
+    def setUp(self):
+        if not apps.is_installed("netbox_dhcp"):
+            if _required:
+                self.fail("The branching CI job requires netbox_dhcp for the reverted target tests.")
+            self.skipTest("netbox_dhcp is not installed")
+        self.user = get_user_model().objects.create_superuser("reverted-target-admin")
+        self.server = _make_db_server(name="reverted", ca_url="https://kea.example.invalid", dhcp4=False)
+        summary = self._import()
+        self.assertEqual(summary.errors, 0, summary.warnings)
+        self.first_run = self._not_written(summary)
+
+    def _import(self):
+        from netbox_kea.integrations.dhcp_plugin import import_server_config
+        from netbox_kea.mappers.kea_to_dhcp import parse_dhcp_config
+        from netbox_kea.tests.test_integration_dhcp_plugin import _reservation_snapshot
+
+        observation = _reservation_snapshot(_REVERTED_CONF, 6, _REVERTED_HOSTS)
+        with event_tracking(_change_request(self.user)):
+            return import_server_config(self.server, parse_dhcp_config(_REVERTED_CONF, 6), observation)
+
+    def _mapped(self, kind: str, **source) -> models.Model:
+        return KeaDhcpLink.objects.get(server=self.server, family=6, kind=kind, **source).sys4_object
+
+    def _options(self, row: models.Model) -> models.QuerySet:
+        from netbox_dhcp.models import Option
+
+        return Option.objects.filter(
+            assigned_object_type=ContentType.objects.get_for_model(row), assigned_object_id=row.pk
+        )
+
+    def _delete_merge_revert(self, *targets: models.Model) -> None:
+        branch = _provisioned_branch(self, "reverted target")
+        with activate_branch(branch), event_tracking(_change_request(self.user)):
+            for target in targets:
+                type(target).objects.get(pk=target.pk).delete()
+        branch.merge(user=self.user)
+        branch.revert(user=self.user)
+        for target in targets:
+            self.assertTrue(type(target).objects.filter(pk=target.pk).exists(), target)
+            self.assertFalse(
+                KeaDhcpLink.objects.filter(
+                    object_type=ContentType.objects.get_for_model(target), object_id=target.pk
+                ).exists(),
+                target,
+            )
+
+    def _not_written(self, summary) -> set[tuple[str, str, str]]:
+        """Return the kind, outcome and reason of each fact that the import did not write."""
+        return {
+            (entry.kind.value, entry.outcome.value, entry.reason.value)
+            for entry in summary.entries
+            if entry.reason is not None
+        }
+
+    def test_the_import_maps_a_restored_pool_reservation_and_definition_and_refuses_a_taken_name(self):
+        from netbox_dhcp.models import ClientClass, HostReservation, OptionDefinition, PDPool, Pool
+
+        subnet, pool, pd_pool = self._mapped("subnet"), self._mapped("pool"), self._mapped("pd_pool")
+        option, pool_option = self._options(subnet).get(), self._options(pool).get()
+        in_subnet = self._mapped("reservation", kea_subnet_id=_REVERTED_SUBNET_ID)
+        global_reservation = self._mapped("reservation", kea_subnet_id=None)
+        client_class = self._mapped("client_class")
+        definition = self._mapped("option_definition", kea_identity="dhcp6:223")
+        self._delete_merge_revert(pool, pd_pool, in_subnet, global_reservation, client_class, definition, option)
+
+        summary = self._import()
+
+        # A Pool, a Reservation in either scope and a custom Option Definition: the import maps the restored row.
+        self.assertEqual(self._mapped("pool"), pool)
+        self.assertEqual(self._mapped("reservation", kea_subnet_id=_REVERTED_SUBNET_ID), in_subnet)
+        self.assertEqual(self._mapped("reservation", kea_subnet_id=None), global_reservation)
+        self.assertEqual(self._mapped("option_definition", kea_identity="dhcp6:223"), definition)
+        self.assertEqual(
+            (
+                Pool.objects.count(),
+                HostReservation.objects.count(),
+                OptionDefinition.objects.filter(standard=False).count(),
+            ),
+            (1, 2, 2),
+        )
+        # The Pool has a new mapping, so the import maps its restored Option too.
+        self.assertEqual(list(self._options(pool)), [pool_option])
+        self.assertTrue(KeaDhcpLink.objects.filter(kind="option", object_id=pool_option.pk).exists())
+        # A delegated-prefix Pool and a client class: the restored row holds the name, so the import writes neither.
+        self.assertEqual(
+            self._not_written(summary) - self.first_run,
+            {("pd_pool", "skipped", "write_failed"), ("client_class", "unsupported", "plugin_gap")},
+        )
+        pd_pool_path = "Dhcp6/subnet6[id=60]/pd-pools[prefix=2001:db8:6000::/48,delegated-len=56]"
+        self.assertTrue(
+            any(line.startswith(f"{pd_pool_path}: IntegrityError: ") and "(name)" in line for line in summary.warnings),
+            summary.warnings,
+        )
+        self.assertFalse(KeaDhcpLink.objects.filter(server=self.server, kind__in=["pd_pool", "client_class"]).exists())
+        self.assertEqual((PDPool.objects.count(), ClientClass.objects.count()), (1, 1))
+        # A DHCP Option of a Subnet that kept its mapping: the import writes a second Option next to the restored one.
+        written = self._options(subnet).exclude(pk=option.pk).get()
+        self.assertTrue(self._options(subnet).filter(pk=option.pk).exists())
+        mapped = KeaDhcpLink.objects.filter(kind="option", object_id__in=[option.pk, written.pk])
+        self.assertEqual(list(mapped.values_list("object_id", flat=True)), [written.pk])
+
+    def test_the_import_writes_no_restored_subnet_nor_its_children(self):
+        subnet = self._mapped("subnet")
+        self._delete_merge_revert(subnet)
+
+        summary = self._import()
+
+        self.assertFalse(KeaDhcpLink.objects.filter(server=self.server, kind="subnet").exists())
+        self.assertEqual(
+            self._not_written(summary) - self.first_run,
+            {
+                (kind, "unsupported", "subnet_id_clash")
+                for kind in ("subnet", "pool", "pd_pool", "reservation", "option")
+            },
+        )
+
+    def test_the_import_of_the_family_fails_on_a_restored_dhcp_server(self):
+        from netbox_dhcp.models import ClientClass, HostReservation, OptionDefinition, Subnet
+
+        dhcp_server = self._mapped("server")
+        # The Subnet takes its children; the DHCPServer goes last.
+        self._delete_merge_revert(
+            Subnet.objects.get(dhcp_server=dhcp_server),
+            HostReservation.objects.get(dhcp_server=dhcp_server, subnet__isnull=True),
+            ClientClass.objects.get(dhcp_server=dhcp_server),
+            *OptionDefinition.objects.filter(standard=False, dhcp_server=dhcp_server),
+            dhcp_server,
+        )
+
+        # The new DHCP server takes the name that the restored row holds.
+        with self.assertRaisesRegex(IntegrityError, r"\(name\)"):
+            self._import()
+
+        self.assertFalse(KeaDhcpLink.objects.filter(server=self.server).exists())
 
 
 class PluginRowWritesInBranchTest(TransactionTestCase):
-    """Server, settings and ownership writes remain main-only; mappings follow the branch."""
+    """A save or a delete of a plugin row in a branch is refused, DHCP Import Mappings included."""
 
     def setUp(self):
         self.server = _make_db_server(name="rows", ca_url=_BEFORE)
@@ -1117,23 +1265,23 @@ class PluginRowWritesInBranchTest(TransactionTestCase):
                 "netbox_kea.DhcpImportEntry",
             },
         )
-        main_only = {
-            "netbox_kea.Server",
-            "netbox_kea.SyncConfig",
-            "netbox_kea.KeaClientConfig",
-            "netbox_kea.DhcpIntegrationConfig",
-            "netbox_kea.DisplayCacheConfig",
-            "netbox_kea.IPAMOwnershipLink",
-            "netbox_kea.DhcpImportRun",
-            "netbox_kea.DhcpImportEntry",
-        }
-        self.assertEqual((_refusal_receivers(pre_save), _refusal_receivers(pre_delete)), (main_only, main_only))
+        self.assertEqual((_refusal_receivers(pre_save), _refusal_receivers(pre_delete)), (labels, labels))
 
     def test_a_save_in_a_branch_is_refused(self):
         before = self._main()
         changes = {
             "server": lambda: _save_with(self.server, ca_url=_AFTER),
             "new server": lambda: _make_db_server(name="new in branch"),
+            "mapping": lambda: _save_with(self.link, kea_subnet_id=8),
+            "new mapping": lambda: KeaDhcpLink.objects.create(
+                confirmation=next_confirmation_number(),
+                server=self.server,
+                family=6,
+                kind="subnet",
+                kea_subnet_id=9,
+                object_type=ContentType.objects.get_for_model(VRF),
+                object_id=2,
+            ),
         }
         for model in _settings_models():
             row = model.get()
@@ -1151,24 +1299,14 @@ class PluginRowWritesInBranchTest(TransactionTestCase):
         deletes = {
             "server": lambda: Server.objects.get(pk=self.server.pk).delete(),
             "server queryset": lambda: Server.objects.all().delete(),
+            "mapping": lambda: KeaDhcpLink.objects.get(pk=self.link.pk).delete(),
+            "mapping queryset": lambda: KeaDhcpLink.objects.all().delete(),
         }
         for model in _settings_models():
             deletes[f"{model.__name__} queryset"] = lambda model=model: model.objects.all().delete()
         for label, delete in deletes.items():
             with self.subTest(label), activate_branch(self.branch), self.assertRaises(branching.BranchActive):
                 delete()
-
-        self.assertEqual(self._main(), before)
-
-    def test_mapping_save_and_delete_change_only_branch_rows(self):
-        before = self._main()
-        with activate_branch(self.branch):
-            link = KeaDhcpLink.objects.get(pk=self.link.pk)
-            link.kea_subnet_id = 8
-            link.save()
-            self.assertEqual(KeaDhcpLink.objects.get(pk=link.pk).kea_subnet_id, 8)
-            KeaDhcpLink.objects.filter(pk=link.pk).delete()
-            self.assertFalse(KeaDhcpLink.objects.filter(pk=link.pk).exists())
 
         self.assertEqual(self._main(), before)
 
@@ -1278,6 +1416,20 @@ class PluginRowWritesInBranchTest(TransactionTestCase):
         self.assertContains(response, f"Branch {self.branch.name} is active.", status_code=409)
         self.assertEqual((writes, kea.commands()), ([], []))
         self.assertFalse(DhcpImportRun.objects.exists())
+
+    def test_the_drift_card_in_a_branch_is_refused_and_reads_no_kea(self):
+        self.server.sync_dhcp_plugin_enabled = True
+        self.server.save()
+        client = Client()
+        client.force_login(get_user_model().objects.create_superuser("drift-in-branch"))
+        client.cookies[COOKIE_NAME] = self.branch.schema_id
+
+        with stub_kea({}) as kea:
+            response = client.get(reverse("plugins:netbox_kea:server_dhcp_plugin_drift", args=[self.server.pk]))
+
+        # A 200 reply, because htmx swaps no error reply.
+        self.assertContains(response, f"A drift read of Kea is refused. Branch {self.branch.name} is active.")
+        self.assertEqual(kea.commands(), [])
 
     def test_on_main_a_save_and_a_delete_are_not_refused(self):
         self.server.ca_url = _AFTER
@@ -2061,92 +2213,6 @@ class UrlTreeGuardTest(TransactionTestCase):
         self.assertEqual(kea.commands(), [])
         self.assertEqual(writes, [])
         self.assertTrue(Server.objects.filter(pk=server.pk).exists())
-
-
-class TagWriterRecoveryTest(TransactionTestCase):
-    def setUp(self):
-        super().setUp()
-        if not apps.is_installed("netbox_dhcp"):
-            if _required:
-                self.fail("The branching CI job requires netbox_dhcp for tag writer recovery tests.")
-            self.skipTest("netbox_dhcp is not installed")
-
-    def test_tag_rename_waits_until_mapped_target_merge_commits(self):
-        user = get_user_model().objects.create_superuser("tag-writer-reader")
-        server = _make_db_server(name="tag-writer-source")
-        target, mapping = linked_dhcp_targets(server)[0]
-        tag = Tag.objects.create(name="mapping-tag-original", slug="mapping-tag-original")
-        target.tags.add(tag)
-        branch = _provisioned_branch(self, "tag writer recovery")
-        branch.merge_strategy = "squash"
-        branch.save(provision=False)
-        with activate_branch(branch), event_tracking(_change_request(user)):
-            type(target).objects.get(pk=target.pk).delete()
-        request_finished.send(sender=type(self))
-        selected, release, writer_ready, writer_done = Event(), Event(), Event(), Event()
-        writer_pid = []
-        replay_pid = []
-
-        def pause_delete(sender, instance, using, **kwargs):
-            if using == "default" and instance.pk == target.pk:
-                with connections[using].cursor() as cursor:
-                    cursor.execute("SELECT pg_backend_pid()")
-                    replay_pid.append(cursor.fetchone()[0])
-                selected.set()
-                self.assertTrue(release.wait(20), "Native deletion was not released")
-
-        def merge():
-            try:
-                Branch.objects.get(pk=branch.pk).merge(user=user)
-            finally:
-                connections.close_all()
-
-        def rename():
-            try:
-                changed = Tag.objects.get(pk=tag.pk)
-                with connections["default"].cursor() as cursor:
-                    cursor.execute("SELECT pg_backend_pid()")
-                    writer_pid.append(cursor.fetchone()[0])
-                changed.name = "mapping-tag-renamed"
-                writer_ready.set()
-                with event_tracking(_change_request(user)):
-                    changed.save()
-            finally:
-                writer_done.set()
-                connections.close_all()
-
-        pre_delete.connect(pause_delete, sender=type(target), weak=False)
-        blocked = False
-        try:
-            with ThreadPoolExecutor(2) as pool:
-                replay = pool.submit(merge)
-                try:
-                    self.assertTrue(selected.wait(20), "Native target deletion did not start")
-                    writer = pool.submit(rename)
-                    self.assertTrue(writer_ready.wait(20), "The ordinary tag writer did not start")
-                    self.assertNotEqual(writer_pid, replay_pid)
-                    deadline = timezone.now() + timedelta(seconds=20)
-                    while not writer_done.is_set() and timezone.now() < deadline:
-                        with connection.cursor() as cursor:
-                            # The rename waits on the row lock that replay validation holds, not on the mapping key.
-                            cursor.execute("SELECT %s = ANY(pg_blocking_pids(%s))", [*replay_pid, *writer_pid])
-                            blocked = cursor.fetchone()[0]
-                        if blocked:
-                            break
-                        writer_done.wait(0.02)
-                finally:
-                    release.set()
-                replay.result(timeout=20)
-                writer.result(timeout=20)
-        finally:
-            release.set()
-            pre_delete.disconnect(pause_delete, sender=type(target))
-        self.assertEqual(Tag.objects.get(pk=tag.pk).name, "mapping-tag-renamed")
-        self.assertFalse(type(target).objects.filter(pk=target.pk).exists())
-        self.assertFalse(KeaDhcpLink.objects.filter(pk=mapping.pk).exists())
-        branch.refresh_from_db()
-        self.assertEqual(branch.status, "merged")
-        self.assertTrue(blocked, "The tag writer committed newer target semantics before native deletion")
 
 
 class RenderedBranchControlsTest(TransactionTestCase):

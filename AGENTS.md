@@ -160,27 +160,32 @@ uv run python scripts/check_docs_media.py site docs/guide/assets
   `test_pytest_configuration.py` fails when one is missing.
 - **Branching job**: the unit-test NetBox release with the netbox-branching and netbox-plugin-dhcp releases
   in `.github/requirements-branching.txt` and `.github/requirements-dhcp.txt`. Dependabot updates both pins.
-  It runs `test_branching.py` and `test_dhcp_mapping_recovery.py` with
-  `NETBOX_KEA_REQUIRE_BRANCHING=1`, so these modules fail
+  It runs `test_branching.py` with `NETBOX_KEA_REQUIRE_BRANCHING=1`, so the module fails
   instead of skipping when netbox-branching is absent. `netbox_kea/branching.py` is the only
-  module that imports `netbox_branching` (ADR 0007; design record #175).
+  module that imports `netbox_branching` (ADR 0007; design record #175). It uses only the documented plugin API of
+  netbox-branching, and no module, the tests included, reads a private name of another package or patches its code
+  (ADR 0017; OpenGrep `kea-foreign-private-import` and `kea-foreign-private-attribute`).
+  `test_foreign_private_overrides.py` refuses a netbox_kea class, also a test case, that overrides a private method
+  of a base class of another package, such as `_post_clean()` or `_get_base_url()`.
   Every migration sets `fake_on_branch`; guard 4 in `test_branching.py` checks the value.
   `BranchRefusalMiddleware` in `branching.py` refuses every unsafe request to a netbox_kea URL
   callback in a branch, or with an unusable branch selection. Below the middleware, `KeaClient.command()`
   refuses a `write` member of `KeaCommand` with `BranchActive` (`Server.get_client()` binds the client
   to the active branch, also in a worker thread), `pre_save` and `pre_delete` receivers in
-  `branching.py` refuse a save or a delete of every netbox_kea row except `KeaDhcpLink`, and `KeaIpamSyncJob` fails before
+  `branching.py` refuse a save or a delete of every netbox_kea row, and `KeaIpamSyncJob` fails before
   any read. Guard 1 in `test_branching.py`
   sends GET, HEAD, OPTIONS, POST, PUT, PATCH and DELETE to every netbox_kea URL in a provisioned
   branch, API action routes included; a new route with a parameter the guard cannot build fails
   by name, so teach `_route_arguments` the object. A route with a `family` parameter is checked
   once for each family.
-  DHCP Import Mappings follow their imported target (one netbox_dhcp model for each kind in
-  `MAPPING_KINDS`, `models.py`) through native squash merge and revert. `dhcp_mapping_lifecycle.py` owns their history and writer boundaries.
-  Before changing mapping writes, target deletion or branch replay, read ADR 0008 and
-  design record #169 for the recovery contract and lock order.
-  Read design record #168 before changing which writes, deletions or
-  imports take the mapping lock, or how a lock error maps to a refusal.
+  DHCP Import Mappings stay in main like every plugin row (ADR 0017). A delete of an imported target (one
+  netbox_dhcp model for each kind in `MAPPING_KINDS`, `models.py`) in main deletes its mappings; in a branch it
+  leaves them, and the merge deletes them in main. A revert of that merge restores the target without its mapping.
+  `RevertedTargetImportTest` in `test_branching.py` pins what the next import does for each kind that
+  netbox-plugin-dhcp 0.2.0 holds (it holds no Kea Shared Network). Three locks keep the import apart from other
+  writers: the apply lock (`dhcp_plugin.APPLY_LOCK`, one apply at a time), the row lock of each target in
+  `observe_mapping`, and the row lock of each stale row before the removal plan (`dhcp_import_stale._locked`). They
+  do not cover an operator edit of another field or of a generic relation, such as an Option assignment (ADR 0017).
 - **Compatibility matrix**: runs the integration suite (`test_setup.sh`) against
   NetBox v4.3 (floor), v4.7 (ceiling), and the dev snapshot (allowed to fail).
 - **Branching browser job**: the integration steps on the netbox-branching variant of the
@@ -409,7 +414,7 @@ URL request
 - **DHCP Import** (`integrations/`): `dhcp_import.run_dhcp_plugin_import(server, trigger)` reads Kea for every
   enabled family, plans each family (`dhcp_import_plan.py`) and applies each plan (`dhcp_plugin.apply_plan`). Each
   DHCP Server, Shared Network, Subnet, Pool, delegated-prefix Pool, Reservation, client class, custom Option
-  Definition and DHCP Option that the apply writes has a DHCP Import Mapping (`KeaDhcpLink`: a kind of `MAPPING_KINDS` and the source columns of `dhcp_import_plan.MappingSource`). Each planned object carries one key (`ServerKey`, `SubnetKey`, `NamedKey`, `PoolKey`, `PDPoolKey`, the two Reservation keys, `OptionDefinitionKey`, `OptionKey`), which gives its `source` and its `path(family)`; its `from_source(source, family)` decodes a stored source, and `MappingSource.path` decodes through `KEY_KINDS`. Only these key classes parse an identity. A Pool whose range is not valid has an `InvalidPoolKey`: a path and no source. The source of a DHCP Option is an `OptionKey`: the source of its parent plus its ADR 0014 identity. `planned_options` keys the options of a planned object for both the plan and the apply. `PlannedOptions.paths` names each of them, by its key when it has one, also in a removal (OpenGrep `kea-option-path-outside-planned-options`). `KindObservation.gap` judges a stale Option by the gaps of its parent's kind: the observation of that kind, and the `option-data` entries of that kind that the parse dropped (`DroppedEntry.parent`). `KeaDhcpLink.options_mapped` records on the mapping of a parent that its Options are mapped; until then, its Options adopt unmapped rows. It only goes from False to True while the mapping keeps its target (`observe_mapping` resets it on a relink): a branch revert keeps the True that main recorded (`_mapped_options_at_deletion`). `mapped_target` and `observe_mapping` in `dhcp_import_mappings.py` read and
+  Definition and DHCP Option that the apply writes has a DHCP Import Mapping (`KeaDhcpLink`: a kind of `MAPPING_KINDS` and the source columns of `dhcp_import_plan.MappingSource`). Each planned object carries one key (`ServerKey`, `SubnetKey`, `NamedKey`, `PoolKey`, `PDPoolKey`, the two Reservation keys, `OptionDefinitionKey`, `OptionKey`), which gives its `source` and its `path(family)`; its `from_source(source, family)` decodes a stored source, and `MappingSource.path` decodes through `KEY_KINDS`. Only these key classes parse an identity. A Pool whose range is not valid has an `InvalidPoolKey`: a path and no source. The source of a DHCP Option is an `OptionKey`: the source of its parent plus its ADR 0014 identity. `planned_options` keys the options of a planned object for both the plan and the apply. `PlannedOptions.paths` names each of them, by its key when it has one, also in a removal (OpenGrep `kea-option-path-outside-planned-options`). `KindObservation.gap` judges a stale Option by the gaps of its parent's kind: the observation of that kind, and the `option-data` entries of that kind that the parse dropped (`DroppedEntry.parent`). `KeaDhcpLink.options_mapped` records on the mapping of a parent that its Options are mapped; until then, its Options adopt unmapped rows. It only goes from False to True while the mapping keeps its target (`observe_mapping` resets it on a relink), and a new mapping starts with False, also the new mapping of an object that a branch revert restored. `mapped_target` and `observe_mapping` in `dhcp_import_mappings.py` read and
   write it through that source; an unmapped row that matches by structure is adopted once. Every imported row but the
   DHCPServer is written by `dhcp_import_write.write_row` with a `RowAdapter` of its kind (in the module of its kind):
   one atomic block finds or adopts the row, writes it and observes its mapping, a `ValidationError` gives the plugin's
@@ -782,7 +787,8 @@ resort, reserved for true external boundaries you cannot run locally.
 - **Standard NetBox model coverage via mixins.** For the `Server` model (a
   `NetBoxModel` with standard generic views + `NetBoxModelViewSet`), use NetBox's
   `ViewTestCases` / `APIViewTestCases` (see `test_server_generic.py`). Wire plugin
-  namespaces: UI `_get_base_url` → `plugins:netbox_kea:server_{}`; API
+  namespaces: the UI test case sets `ROOT_URLCONF` to `tests/server_generic_urls.py`, which also names the
+  plugin paths `netbox_kea:server_{}` (never override the private `_get_base_url()`); API
   `view_namespace = "plugins-api:netbox_kea"`. Submission connectivity checks are
   answered by `stub_kea({"version-get": ...})` in `setUp`. Model validation is local;
   build fixtures with `bulk_create`. These mixins

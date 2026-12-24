@@ -34,7 +34,6 @@ if TYPE_CHECKING:
 # TYPE_CHECKING-only Family or SyncReport would raise NameError.
 from . import branching, event_scope
 from .constants import Family
-from .dhcp_mapping_lifecycle import ensure_boundaries
 from .ipam_reconciliation import SyncReport
 from .ipam_sources import LEASE, LEASE_PREFIX, POOL, RESERVATION, SUBNET
 from .ipam_upgrade_barrier import complete_observation, upgrade_counts
@@ -173,8 +172,7 @@ class KeaIpamSyncJob(JobRunner):
 
     @classmethod
     def handle(cls, job: Any, *args: Any, **kwargs: Any) -> None:
-        """Restore the mapping guards, and refresh the queued actor before native lifecycle writes restore a user."""
-        ensure_boundaries()
+        """Refresh the queued actor before native lifecycle writes restore a user."""
         job.refresh_from_db(fields=["user"])
         super().handle(job, *args, **kwargs)
 
@@ -482,7 +480,6 @@ class KeaIpamSyncJob(JobRunner):
 
         The import stores its own result with the trigger "scheduled", also when it fails after its first read.
         """
-        from .dhcp_mapping_lifecycle import MetadataBusy
         from .integrations.dhcp_import import (
             ImportRunning,
             UnsupportedPluginVersion,
@@ -490,7 +487,7 @@ class KeaIpamSyncJob(JobRunner):
             run_dhcp_plugin_import,
         )
         from .integrations.dhcp_import_report import Outcome
-        from .integrations.dhcp_import_summary import ImportSummary
+        from .integrations.dhcp_import_summary import ImportRefused, ImportSummary
         from .models import DhcpImportTrigger
 
         run = f"Scheduled DHCP Import of Server {server.name}"
@@ -501,7 +498,7 @@ class KeaIpamSyncJob(JobRunner):
         except ImportRunning as error:
             self.logger.warning(f"{run} skipped: {error.message}")
             return True
-        except (MetadataBusy, UnsupportedPluginVersion) as error:
+        except (ImportRefused, UnsupportedPluginVersion) as error:
             self.logger.error(f"{run} failed: {error.message}")  # noqa: TRY400 - a typed refusal, no traceback
             return False
         except event_scope.EventDispatchError:
